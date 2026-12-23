@@ -1,6 +1,6 @@
 param([Parameter(Mandatory)][string]$OutputDir)
 $ErrorActionPreference = 'Stop'
-$frames = (Get-Content -Raw "$PSScriptRoot/assets/frames.json" | ConvertFrom-Json).frames
+$frames = (Get-Content -Raw "$PSScriptRoot/../assets/frames.json" | ConvertFrom-Json).frames
 $logical = [Environment]::ProcessorCount
 $rows = foreach ($run in Get-ChildItem -Directory -LiteralPath $OutputDir) {
     $samples = @(Import-Csv "$($run.FullName)/samples.csv")

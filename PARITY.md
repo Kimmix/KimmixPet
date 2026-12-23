@@ -1,6 +1,6 @@
 # Kimmix Desktop Pet Rust parity checklist
 
-The sibling C# app in [KimmixPet](../KimmixPet/README.md) is the reference. Checked rows have release test coverage for the core behavior. Unchecked rows are implemented with outstanding live checks. These include tray interaction, timed rest, real media playback, and output device switching. See [benchmark notes](BENCHMARK.md) for the limits of the comparison.
+The sibling [C# app](../KimmixPet/README.md) is the reference. The owner confirmed the Rust release worked in hands-on testing. Checked rows have automated coverage for the core behavior. Unchecked rows still rely on manual verification. See the [benchmark notes](benchmarks/README.md) for measurement limits.
 
 ## Window, preferences and controls
 

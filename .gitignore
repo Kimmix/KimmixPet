@@ -1,6 +1,6 @@
 /target/
 /dist/
-/audit-*/
+/benchmarks/audit-*/
 /timings.csv
 /samples.csv
 *.pdb

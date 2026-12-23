@@ -39,8 +39,8 @@ The embedded files in `assets/` are byte copies of the C# exports. After changin
 Copy-Item ..\KimmixPet\sheet.png, ..\KimmixPet\frames.json, ..\KimmixPet\pet.ico -Destination assets
 ```
 
-Review tag counts, transitions and tests after any animation change. See [feature coverage](PARITY.md) and [performance results](BENCHMARK.md).
+Review tag counts, transitions and tests after any animation change. See [feature coverage](PARITY.md) and [performance results](benchmarks/README.md).
 
 ## Reproduce the comparison
 
-Build the C# project with `dotnet build ..\KimmixPet\KimmixPet.csproj -c Release` and run `.\Release.ps1`. Then run `.\Compare.ps1`. Allow about six minutes. It starts three alternating pairs with a separate output directory per run and generates summary.csv. The built-in `--audit` uses the original 60-second fixed sequence at 2×. Run it in an empty directory, since it writes timings.csv and samples.csv. Frame assignment times describe application behavior and exclude compositor presentation latency.
+Build the C# project with `dotnet build ..\KimmixPet\KimmixPet.csproj -c Release` and run `.\Release.ps1`. Then run `.\benchmarks\Compare.ps1`. Allow about six minutes. It starts three alternating pairs with a separate output directory per run under `benchmarks/` and generates summary.csv. The built-in `--audit` uses the original 60-second fixed sequence at 2×. Run it in an empty directory, since it writes timings.csv and samples.csv. Frame assignment times describe application behavior and exclude compositor presentation latency.
