@@ -1,0 +1,275 @@
+use super::*;
+use native::{cursor, wide};
+const POSES: [(&str, &str); 20] = [
+    ("IDLE", "Idle"),
+    ("WALK", "Walk"),
+    ("SIT", "Sleepy cat"),
+    ("STAND", "Stretch"),
+    ("JUMP", "Glitch jump"),
+    ("LURK", "Cranberry blanket"),
+    ("BOX", "Peekaboo box"),
+    ("LAPTOP", "Laptop"),
+    ("SIT_D", "Dramatic flop"),
+    ("STAND_D", "Spring up"),
+    ("PAT", "Happy head pats"),
+    ("PICKUP", "Surprised pickup"),
+    ("CURIOUS", "Curious ears"),
+    ("SNEEZE", "Sneeze"),
+    ("REBOOT", "Visor reboot"),
+    ("FALL", "Free fall"),
+    ("PANIC", "Panic fall"),
+    ("DOZE", "Sleepy fall"),
+    ("STARTLE", "Startled wake-up"),
+    ("EDGE", "Edge hesitation"),
+];
+const MUSIC: [(&str, &str); 7] = [
+    ("MUSIC_DJ", "DJ scratch"),
+    ("MUSIC_CHILL", "Headphone nod"),
+    ("MUSIC_DANCE", "Equalizer dance"),
+    ("MUSIC_PLAYER", "Record player transformation"),
+    ("MUSIC_SING", "Record player · Singalong"),
+    ("MUSIC_HOWL", "Record player · High note"),
+    ("MUSIC_BASS", "Record player · Bass bounce"),
+];
+const SIZES: [f64; 9] = [1., 1.25, 1.5, 1.75, 2., 3., 4., 5., 6.];
+const LEVELS: [&str; 4] = ["Moon", "Light", "Normal", "Heavy"];
+unsafe fn sub(root: HMENU, label: &str) -> HMENU {
+    let menu = CreatePopupMenu();
+    AppendMenuW(root, MF_POPUP, menu as _, wide(label).as_ptr());
+    menu
+}
+unsafe fn item(menu: HMENU, id: usize, label: &str, on: bool) {
+    AppendMenuW(
+        menu,
+        if on {
+            MF_CHECKED
+        } else if id == 0 {
+            MF_GRAYED
+        } else {
+            MF_STRING
+        },
+        id,
+        wide(&label.replace('&', "&&")).as_ptr(),
+    );
+}
+impl Pet {
+    pub fn home(&mut self) {
+        if self.pressed {
+            return;
+        }
+        self.flying = false;
+        self.detach(false);
+        let pt = cursor();
+        let r = monitor(pt.x, pt.y).rcWork;
+        self.x = (r.right - self.w() - 35) as _;
+        self.y = (r.bottom - self.h()) as _;
+        self.place();
+        self.dirty = true;
+        self.react("IDLE");
+    }
+    fn resize(&mut self, size: f64) {
+        let (w, h) = (self.w(), self.h());
+        self.settings.size = size;
+        let dx = ((w - self.w()) / 2) as f64;
+        let dy = (h - self.h()) as f64;
+        self.x += dx;
+        self.y += dy;
+        if self.perched() {
+            self.desk_x += dx;
+            self.desk_y += dy;
+            self.resize_perch()
+        } else {
+            self.place()
+        }
+    }
+    pub unsafe fn menu(&mut self, start: Instant) {
+        let s = &self.settings;
+        let root = CreatePopupMenu();
+        item(root, 1, "Automatic", !self.locked);
+        let perch = sub(root, "Perch on window");
+        if self.perched() {
+            item(perch, 2, "Return to desktop", false)
+        }
+        let windows = self.windows();
+        if windows.is_empty() {
+            item(perch, 0, "Move a window down to make room", false)
+        }
+        for (i, (h, title)) in windows.iter().enumerate() {
+            item(perch, 200 + i, title, *h == self.physics.perch)
+        }
+        let physics = sub(root, "Physics");
+        for (i, (name, on)) in [
+            ("Enable gravity", s.gravity),
+            ("Land on windows", s.platforms),
+            ("Jump between windows", s.window_jumps),
+            ("Allow throwing", s.throwing),
+            ("Bounce on impact", s.bounce),
+            ("Hard landing reactions", s.hard_landing),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            item(physics, 10 + i, name, on)
+        }
+        let strength = sub(physics, "Gravity strength");
+        for (i, l) in LEVELS.iter().enumerate() {
+            item(strength, 20 + i, l, s.gravity_level == *l)
+        }
+        let poses = sub(root, "Animations");
+        let music = sub(root, "When music plays");
+        item(music, 30, "Off", s.music == "Off");
+        for (i, &(k, l)) in POSES.iter().chain(MUSIC.iter()).enumerate() {
+            item(poses, 100 + i, l, self.locked && self.action == k)
+        }
+        for (i, &(k, l)) in MUSIC.iter().enumerate() {
+            item(music, 31 + i, l, s.music == k)
+        }
+        AppendMenuW(music, MF_SEPARATOR, 0, null_mut());
+        let tempo = self
+            .audio
+            .bpm()
+            .map(|n| format!(" ({n} BPM)"))
+            .unwrap_or_default();
+        item(music, 38, &format!("Sync DJ to beat{tempo}"), s.beat_sync);
+        item(music, 39, "Show output level on DJ deck", s.dj_meter);
+        let size = sub(root, "Size");
+        for (i, &v) in SIZES.iter().enumerate() {
+            item(size, 40 + i, &format!("{v}×"), s.size == v)
+        }
+        for (i, (name, on)) in [
+            ("Roam", s.roam),
+            ("Laptop while typing", s.typing),
+            ("Rest after 1 minute", s.sleep),
+            ("Hide during fullscreen", s.hide_fullscreen),
+            ("Always on top", s.top),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            item(root, 50 + i, name, on)
+        }
+        AppendMenuW(root, MF_SEPARATOR, 0, null_mut());
+        item(root, 60, "Bring home", false);
+        item(root, 61, "Restart Kimmix", false);
+        item(root, 62, "Quit Kimmix", false);
+        let pt = cursor();
+        SetForegroundWindow(self.hwnd);
+        let id = TrackPopupMenu(
+            root,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            self.hwnd,
+            null_mut(),
+        ) as usize;
+        DestroyMenu(root);
+        PostMessageW(self.hwnd, WM_NULL, 0, 0);
+        self.now = start.elapsed().as_millis() as i64;
+        self.select(id, &windows);
+    }
+    unsafe fn select(&mut self, id: usize, windows: &[(HWND, String)]) {
+        let s = &mut self.settings;
+        match id {
+            1 => self.react("IDLE"),
+            2 => self.detach(true),
+            10 => self.toggle_gravity(),
+            11 => {
+                s.platforms = !s.platforms;
+                if !s.platforms && s.gravity && self.perched() {
+                    self.drop_window()
+                }
+            }
+            12 => s.window_jumps = !s.window_jumps,
+            13 => s.throwing = !s.throwing,
+            14 => s.bounce = !s.bounce,
+            15 => s.hard_landing = !s.hard_landing,
+            20..=23 => s.gravity_level = LEVELS[id - 20].into(),
+            30 => s.music = "Off".into(),
+            31..=37 => s.music = MUSIC[id - 31].0.into(),
+            38 => s.beat_sync = !s.beat_sync,
+            39 => s.dj_meter = !s.dj_meter,
+            40..=48 => self.resize(SIZES[id - 40]),
+            50 => {
+                s.roam = !s.roam;
+                if self.action == "WALK" {
+                    self.react("IDLE")
+                }
+            }
+            51 => s.typing = !s.typing,
+            52 => s.sleep = !s.sleep,
+            53 => s.hide_fullscreen = !s.hide_fullscreen,
+            54 => {
+                s.top = !s.top;
+                SetWindowPos(
+                    self.hwnd,
+                    if s.top { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            60 => self.home(),
+            61 | 62 => {
+                self.restart = id == 61;
+                self.quit = true
+            }
+            100..=109 => {
+                let key = POSES[id - 100].0;
+                self.locked = !matches!(key, "JUMP" | "STAND" | "STAND_D");
+                self.play(key, 0, 0)
+            }
+            110..=119 => self.react(POSES[id - 100].0),
+            120..=126 => {
+                self.locked = true;
+                self.play(MUSIC[id - 120].0, 0, 0)
+            }
+            200.. => {
+                if let Some((h, _)) = windows.get(id - 200) {
+                    self.perch(*h)
+                }
+            }
+            _ => return,
+        }
+        self.dirty = true;
+    }
+}
+
+#[test]
+fn commands() {
+    let mut p = Pet::new();
+    p.test = true;
+    p.x = (p.bounds.left + 320) as f64;
+    p.y = (p.bounds.top + 300) as f64;
+    p.place();
+    let center = p.x + p.w() as f64 / 2.;
+    let bottom = p.y + p.h() as f64;
+    for (i, &size) in SIZES.iter().enumerate() {
+        unsafe { p.select(40 + i, &[]) };
+        assert_eq!(p.settings.size, size);
+        assert_eq!(p.x + p.w() as f64 / 2., center);
+        assert_eq!(p.y + p.h() as f64, bottom);
+    }
+    for (i, &(tag, _)) in POSES.iter().chain(MUSIC.iter()).enumerate() {
+        unsafe { p.select(100 + i, &[]) };
+        assert_eq!(p.action, tag);
+    }
+    for (i, &(tag, _)) in MUSIC.iter().enumerate() {
+        unsafe { p.select(31 + i, &[]) };
+        assert_eq!(p.settings.music, tag);
+    }
+    unsafe {
+        p.select(1, &[]);
+        p.select(30, &[])
+    };
+    assert!(!p.locked && p.settings.music == "Off");
+    for id in [10, 11, 12, 13, 14, 15, 38, 39, 50, 51, 52, 53] {
+        let initial = serde_json::to_value(&p.settings).unwrap();
+        unsafe { p.select(id, &[]) };
+        assert_ne!(serde_json::to_value(&p.settings).unwrap(), initial);
+        unsafe { p.select(id, &[]) };
+        assert_eq!(serde_json::to_value(&p.settings).unwrap(), initial);
+    }
+}

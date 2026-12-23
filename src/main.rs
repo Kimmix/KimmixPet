@@ -1,0 +1,324 @@
+#![windows_subsystem = "windows"]
+#![allow(unsafe_op_in_unsafe_fn)]
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fs, path::PathBuf, ptr::null_mut, time::Instant};
+use windows_sys::Win32::{
+    Foundation::{HWND, POINT, RECT},
+    Graphics::Gdi::*,
+    UI::WindowsAndMessaging::*,
+};
+mod audio;
+mod audit;
+mod behavior;
+mod check;
+mod menu;
+mod native;
+mod physics;
+mod render;
+use behavior::Behavior;
+use physics::Physics;
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default, rename_all = "PascalCase")]
+struct Settings {
+    size: f64,
+    roam: bool,
+    typing: bool,
+    sleep: bool,
+    top: bool,
+    x: Option<i32>,
+    y: Option<i32>,
+    music: String,
+    beat_sync: bool,
+    hide_fullscreen: bool,
+    dj_meter: bool,
+    gravity: bool,
+    platforms: bool,
+    throwing: bool,
+    bounce: bool,
+    hard_landing: bool,
+    gravity_level: String,
+    window_jumps: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            size: 3.,
+            roam: true,
+            typing: true,
+            sleep: true,
+            top: true,
+            x: None,
+            y: None,
+            music: "MUSIC_DJ".into(),
+            beat_sync: true,
+            hide_fullscreen: true,
+            dj_meter: true,
+            gravity: true,
+            platforms: true,
+            throwing: true,
+            bounce: true,
+            hard_landing: true,
+            gravity_level: "Normal".into(),
+            window_jumps: true,
+        }
+    }
+}
+fn config(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+        .join(name)
+        .join("settings.json")
+}
+impl Settings {
+    fn load() -> Self {
+        let path = config("KimmixPet-Rust");
+        let mut s: Self = fs::read(if path.exists() {
+            path
+        } else {
+            config("KimmixPet")
+        })
+        .ok()
+        .and_then(|v| serde_json::from_slice(&v).ok())
+        .unwrap_or_default();
+        s.size = s.size.clamp(1., 6.);
+        s
+    }
+}
+#[derive(Default)]
+struct Pet {
+    settings: Settings,
+    hwnd: HWND,
+    bounds: RECT,
+    x: f64,
+    y: f64,
+    desk_x: f64,
+    desk_y: f64,
+    pickup_desk_x: f64,
+    pickup_desk_y: f64,
+    dir: i32,
+    facing: i32,
+    now: i64,
+    next: i64,
+    until: i64,
+    decision: i64,
+    last_tick: i64,
+    awake_until: i64,
+    refresh_bounds: i64,
+    click_due: i64,
+    locked: bool,
+    drag: bool,
+    pressed: bool,
+    flying: bool,
+    edge_jump: bool,
+    audit: bool,
+    test: bool,
+    hidden: bool,
+    dirty: bool,
+    music_playing: bool,
+    menu_open: bool,
+    action: &'static str,
+    return_pose: &'static str,
+    frame: usize,
+    clips: HashMap<&'static str, (usize, usize)>,
+    durations: Vec<i64>,
+    dj_frame: Option<usize>,
+    dj_deadline: Option<i64>,
+    behavior: Behavior,
+    physics: Physics,
+    landing: bool,
+    pending: bool,
+    visible_until: i64,
+    screen_due: i64,
+    seed: u64,
+    keys: bool,
+    log: audit::Log,
+    restart: bool,
+    quit: bool,
+    audio: audio::Audio,
+}
+#[derive(Deserialize)]
+struct Tag<'a> {
+    name: &'a str,
+    from: usize,
+    to: usize,
+}
+#[derive(Deserialize)]
+struct Meta<'a> {
+    #[serde(borrow, rename = "frameTags")]
+    tags: Vec<Tag<'a>>,
+}
+#[derive(Deserialize)]
+struct Frame {
+    duration: i64,
+    frame: BoxRect,
+}
+#[derive(Deserialize)]
+struct BoxRect {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+}
+#[derive(Deserialize)]
+struct Sheet<'a> {
+    frames: Vec<Frame>,
+    #[serde(borrow)]
+    meta: Meta<'a>,
+}
+fn sheet() -> Sheet<'static> {
+    serde_json::from_str(include_str!("../assets/frames.json")).unwrap()
+}
+fn monitor(x: i32, y: i32) -> MONITORINFO {
+    unsafe {
+        let mut m = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as _,
+            ..Default::default()
+        };
+        assert_ne!(
+            GetMonitorInfoW(
+                MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
+                &mut m
+            ),
+            0
+        );
+        m
+    }
+}
+impl Pet {
+    fn new() -> Self {
+        let data = sheet();
+        Self {
+            dir: -1,
+            facing: 1,
+            action: "IDLE",
+            return_pose: "IDLE",
+            bounds: monitor(0, 0).rcWork,
+            seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64,
+            clips: data
+                .meta
+                .tags
+                .into_iter()
+                .map(|t| (t.name, (t.from, t.to)))
+                .collect(),
+            durations: data.frames.into_iter().map(|f| f.duration).collect(),
+            ..Default::default()
+        }
+    }
+    fn rng(&mut self, low: i32, high: i32) -> i32 {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        low + ((self.seed >> 32) % (high - low) as u64) as i32
+    }
+    fn scaled(&self, n: i32) -> i32 {
+        (n as f64 * self.settings.size).round_ties_even() as i32
+    }
+    fn w(&self) -> i32 {
+        self.scaled(80)
+    }
+    fn h(&self) -> i32 {
+        self.scaled(68)
+    }
+    fn place(&mut self) {
+        let r = monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2).rcWork;
+        self.bounds = r;
+        self.refresh_bounds = self.now + 2000;
+        self.x = self
+            .x
+            .clamp(r.left as _, (r.right - self.w()).max(r.left) as _);
+        self.y = self
+            .y
+            .clamp(r.top as _, (r.bottom - self.h()).max(r.top) as _);
+    }
+    fn save(&mut self) {
+        self.dirty = false;
+        if self.test || self.audit {
+            return;
+        }
+        let (x, y) = if self.perched() {
+            (self.desk_x, self.desk_y)
+        } else {
+            (self.x, self.y)
+        };
+        self.settings.x = Some(x as _);
+        self.settings.y = Some(y as _);
+        let path = config("KimmixPet-Rust");
+        if fs::create_dir_all(path.parent().unwrap())
+            .and_then(|_| fs::write(path, serde_json::to_vec(&self.settings)?))
+            .is_err()
+        {
+            unsafe {
+                native::tray(
+                    self.hwnd,
+                    windows_sys::Win32::UI::Shell::NIM_MODIFY,
+                    "Kimmix • Unable to save settings",
+                )
+            }
+        }
+    }
+    fn protect_landing(&mut self) {
+        self.landing = true;
+        self.pending = false
+    }
+    fn check_landing_transition(&mut self, name: &str) {
+        if !self.landing
+            || name == "PICKUP"
+            || (!self.locked && matches!(name, "SIT_D" | "STAND_D" | "STARTLE"))
+        {
+            return;
+        }
+        self.landing = false;
+        let (a, b) = self.clips[name];
+        self.visible_until = self.now + self.durations[a..=b].iter().sum::<i64>().clamp(1000, 2500);
+    }
+    fn update_audio(&mut self) {
+        let active = !self.hidden && !self.test && !self.audit;
+        let dj = active && self.action == "MUSIC_DJ";
+        if dj {
+            self.audio
+                .set_dj_frame(self.frame - self.clips["MUSIC_DJ"].0)
+        }
+        self.audio.update(
+            self.now,
+            active && self.settings.music != "Off",
+            dj && self.settings.beat_sync,
+            dj && self.settings.dj_meter,
+        );
+        self.music_playing = active && self.settings.music != "Off" && self.audio.playing();
+        self.dj_frame = self.audio.dj_frame(self.now);
+        self.dj_deadline = self.audio.dj_deadline(self.now);
+    }
+}
+fn main() -> std::process::ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let result = unsafe { native::run(&args) };
+    match result {
+        Ok(true) => {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            if args.iter().any(|s| s == "--test") {
+                if !cmd.arg("--test").status().unwrap().success() {
+                    return std::process::ExitCode::FAILURE;
+                }
+            } else if cmd.spawn().is_err() {
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+        Ok(false) => (),
+        Err(e) => {
+            eprintln!("{e}");
+            if args.is_empty() {
+                unsafe {
+                    MessageBoxW(
+                        null_mut(),
+                        native::wide(&e).as_ptr(),
+                        windows_sys::w!("Kimmix Rust"),
+                        MB_ICONERROR,
+                    );
+                }
+            }
+            return std::process::ExitCode::FAILURE;
+        }
+    }
+    std::process::ExitCode::SUCCESS
+}

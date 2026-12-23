@@ -1,0 +1,429 @@
+use super::*;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::Dwm::DwmGetWindowAttribute,
+        System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+        UI::{
+            HiDpi::*,
+            Input::{KeyboardAndMouse::*, *},
+            Shell::*,
+        },
+    },
+    w,
+};
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+const TRAY: u32 = WM_APP + 1;
+const SHELL_EVENT: u32 = WM_APP + 4;
+const LOST: u32 = WM_APP + 2;
+const EXIT: u32 = WM_APP + 3;
+const TIP: &str = "Kimmix Rust • Left click to bring home • Right click for options";
+unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    match m {
+        SHELL_EVENT => {
+            if l as u32 == WM_LBUTTONUP || l as u32 == WM_RBUTTONUP {
+                PostMessageW(h, TRAY, w, l);
+            }
+            0
+        }
+        WM_CLOSE => {
+            PostMessageW(h, EXIT, 0, 0);
+            0
+        }
+        WM_CAPTURECHANGED => {
+            PostMessageW(h, LOST, 0, 0);
+            0
+        }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+pub unsafe fn tray(h: HWND, op: u32, tip: &str) {
+    let mut n = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as _,
+        hWnd: h,
+        uID: 1,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: SHELL_EVENT,
+        hIcon: LoadIconW(GetModuleHandleW(null_mut()), 1usize as _),
+        ..Default::default()
+    };
+    for (t, c) in n.szTip.iter_mut().zip(tip.encode_utf16()) {
+        *t = c;
+    }
+    Shell_NotifyIconW(op, &n);
+}
+pub fn cursor() -> POINT {
+    unsafe {
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt);
+        pt
+    }
+}
+struct Scan {
+    screen: RECT,
+    pet: HWND,
+    found: bool,
+}
+unsafe extern "system" fn visit(h: HWND, param: isize) -> i32 {
+    let scan = &mut *(param as *mut Scan);
+    let s = scan.screen;
+    if h == scan.pet || IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
+        return 1;
+    }
+    let mut c = RECT::default();
+    let mut o = POINT::default();
+    if GetClientRect(h, &mut c) == 0
+        || c.right < 80
+        || c.bottom < 60
+        || ClientToScreen(h, &mut o) == 0
+    {
+        return 1;
+    }
+    let (r, b) = (o.x + c.right, o.y + c.bottom);
+    let width = r.min(s.right) - o.x.max(s.left);
+    let height = b.min(s.bottom) - o.y.max(s.top);
+    if width <= 0 || height <= 0 {
+        return 1;
+    }
+    let mut cloaked = 0i32;
+    if DwmGetWindowAttribute(h, 14, (&raw mut cloaked).cast(), 4) == 0 && cloaked != 0 {
+        return 1;
+    }
+    let mut name = [0; 128];
+    let n = GetClassNameW(h, name.as_mut_ptr(), 128);
+    if matches!(
+        String::from_utf16_lossy(&name[..n as usize]).as_str(),
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "#32768"
+    ) {
+        return 1;
+    }
+    if o.x <= s.left + 2 && o.y <= s.top + 2 && r >= s.right - 2 && b >= s.bottom - 2 {
+        scan.found = true;
+        return 0;
+    }
+    let focused = h == GetForegroundWindow()
+        && (s.left..s.right).contains(&(o.x + c.right / 2))
+        && (s.top..s.bottom).contains(&(o.y + c.bottom / 2));
+    (!focused && width * height < (s.right - s.left) * (s.bottom - s.top) / 2) as i32
+}
+impl Pet {
+    pub unsafe fn keyboard(&mut self, on: bool) {
+        if self.keys == on {
+            return;
+        }
+        let device = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 6,
+            dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+            hwndTarget: if on { self.hwnd } else { null_mut() },
+        };
+        if RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as _) != 0 {
+            self.keys = on
+        }
+        self.reset_keys()
+    }
+    pub unsafe fn screen(&mut self, immediate: bool) {
+        if self.now < self.screen_due && !immediate {
+            return;
+        }
+        self.screen_due = self.now + 400;
+        if self.settings.hide_fullscreen
+            && (self.pressed
+                || self.drag
+                || self.flying
+                || self.landing
+                || self.now < self.visible_until)
+        {
+            self.pending = false;
+            return;
+        }
+        let mut scan = Scan {
+            screen: monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2).rcMonitor,
+            pet: self.hwnd,
+            found: false,
+        };
+        if self.settings.hide_fullscreen && GetForegroundWindow() != self.hwnd {
+            EnumWindows(Some(visit), (&raw mut scan) as _);
+        }
+        let change = scan.found != self.hidden && (!scan.found || immediate || self.pending);
+        self.pending = scan.found;
+        if !change {
+            return;
+        }
+        self.hidden = scan.found;
+        if self.hidden {
+            self.click_due = 0;
+            self.reset_stroke();
+            self.keyboard(false);
+            self.update_audio();
+            ShowWindow(self.hwnd, SW_HIDE);
+        } else {
+            self.place();
+            self.keyboard(self.settings.typing);
+            self.last_tick = self.now;
+            self.next = self.now + 100;
+            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+    unsafe fn run_loop(
+        &mut self,
+        renderer: &mut render::Renderer,
+        start: Instant,
+    ) -> Result<(), String> {
+        let h = self.hwnd;
+        let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
+        let mut msg = MSG::default();
+        if self.audit {
+            self.start_audit();
+            self.audit_tick()?;
+        } else {
+            tray(h, NIM_ADD, TIP);
+            self.keyboard(self.settings.typing);
+            self.screen(true);
+        }
+        loop {
+            if !self.hidden {
+                renderer.draw(self)?
+            }
+            if self.dirty {
+                self.save();
+            }
+            let delay = if self.hidden {
+                400
+            } else {
+                let delay = self.schedule().clamp(1, 350);
+                if self.action == "MUSIC_DJ" && self.settings.beat_sync {
+                    delay.min(33)
+                } else {
+                    delay
+                }
+            };
+            SetTimer(h, 1, delay, None);
+            loop {
+                let status = GetMessageW(&mut msg, null_mut(), 0, 0);
+                if status <= 0 {
+                    return if status == 0 {
+                        Ok(())
+                    } else {
+                        Err("Message pump failed".into())
+                    };
+                }
+                self.now = start.elapsed().as_millis() as i64;
+                let m = msg.message;
+                if m == WM_TIMER && msg.hwnd == h {
+                    KillTimer(h, 1);
+                    if !self.audit {
+                        self.screen(false);
+                    }
+                    if !self.hidden {
+                        self.update_audio();
+                        self.tick();
+                    }
+                    if self.audit && self.audit_tick()? {
+                        return Ok(());
+                    }
+                    break;
+                }
+                if m == EXIT || m == WM_QUIT {
+                    return Ok(());
+                }
+                if !self.audit && msg.hwnd == h {
+                    if m == taskbar {
+                        tray(h, NIM_ADD, TIP);
+                    }
+                    match m {
+                        WM_INPUT => {
+                            if self.keys {
+                                self.key();
+                            }
+                        }
+                        WM_LBUTTONDOWN => {
+                            let pt = cursor();
+                            self.press(pt.x, pt.y);
+                            SetCapture(h);
+                        }
+                        WM_LBUTTONUP => {
+                            let pt = cursor();
+                            self.release(pt.x, pt.y);
+                            ReleaseCapture();
+                        }
+                        LOST => {
+                            if self.pressed && GetCapture() != h {
+                                let pt = cursor();
+                                self.lose_capture(pt.x, pt.y)
+                            }
+                        }
+                        WM_MOUSEMOVE => {
+                            let pt = cursor();
+                            if self.pressed {
+                                let was = self.drag;
+                                self.motion(pt.x, pt.y);
+                                if !was && self.drag {
+                                    SetTimer(h, 1, 12, None);
+                                }
+                            } else {
+                                let mut track = TRACKMOUSEEVENT {
+                                    cbSize: size_of::<TRACKMOUSEEVENT>() as _,
+                                    dwFlags: TME_LEAVE,
+                                    hwndTrack: h,
+                                    dwHoverTime: 0,
+                                };
+                                TrackMouseEvent(&mut track);
+                                self.motion(pt.x, pt.y)
+                            }
+                        }
+                        0x02a3 => self.reset_stroke(),
+                        TRAY if msg.lParam as u32 == WM_LBUTTONUP => self.home(),
+                        WM_RBUTTONUP | TRAY
+                            if !self.pressed
+                                && (m == WM_RBUTTONUP || msg.lParam as u32 == WM_RBUTTONUP) =>
+                        {
+                            self.menu_open = true;
+                            self.click_due = 0;
+                            self.menu(start);
+                            if self.quit {
+                                return Ok(());
+                            }
+                            self.menu_open = false;
+                            self.menu_closed();
+                            self.keyboard(self.settings.typing && !self.hidden);
+                            self.screen(true);
+                            renderer.invalidate();
+                        }
+                        _ => (),
+                    }
+                    if matches!(
+                        m,
+                        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | TRAY | LOST
+                    ) {
+                        if !self.hidden {
+                            renderer.draw(self)?
+                        }
+                        if self.dirty {
+                            self.save();
+                        }
+                        // Keep the current timer deadline so mouse movement cannot starve animation.
+                        if m == WM_LBUTTONUP || m == TRAY || m == WM_RBUTTONUP {
+                            SetTimer(h, 1, 12, None);
+                        }
+                    }
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+unsafe fn app(args: &[String]) -> Result<bool, String> {
+    let has = |s: &str| args.iter().any(|a| a == s);
+    let test = has("--test");
+    let audit = has("--audit");
+    let instance = GetModuleHandleW(null_mut());
+    let class = w!("KimmixPetRustWindow");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(proc),
+        hInstance: instance,
+        lpszClassName: class,
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        hIcon: LoadIconW(instance, 1usize as _),
+        ..Default::default()
+    };
+    if RegisterClassW(&wc) == 0 {
+        return Err("Window registration failed".into());
+    }
+    let mut p = Pet::new();
+    p.test = test;
+    p.audit = audit;
+    if !test && !audit {
+        p.settings = Settings::load()
+    }
+    if audit {
+        p.settings.size = 2.;
+        p.settings.roam = false;
+        p.settings.sleep = false;
+        p.settings.typing = false;
+    }
+    if test {
+        p.settings.gravity = false
+    }
+    let mut renderer = render::Renderer::new()?;
+    let h = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_LAYERED | if p.settings.top { WS_EX_TOPMOST } else { 0 },
+        class,
+        w!("Kimmix Desktop Pet (Rust)"),
+        WS_POPUP,
+        0,
+        0,
+        p.w(),
+        p.h(),
+        null_mut(),
+        null_mut(),
+        instance,
+        null_mut(),
+    );
+    if h.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    p.hwnd = h;
+    p.x = p.settings.x.unwrap_or(p.bounds.right - p.w() - 40) as _;
+    p.y = p.settings.y.unwrap_or(p.bounds.bottom - p.h()) as _;
+    p.place();
+    p.play("IDLE", 0, 0);
+    p.decision = 4000;
+    renderer.draw(&p)?;
+    let start = Instant::now();
+    let result = if test {
+        p.restart = has("--test-restart");
+        if has("--test-endpoint") {
+            audio::check_endpoint()
+        } else if has("--test-drop") {
+            p.visible_drop(&mut renderer, has("--soft"), has("--seat"))
+        } else {
+            renderer.check_frames(&mut p)?;
+            p.check()
+        }
+    } else {
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+        p.run_loop(&mut renderer, start)
+    };
+    if !test && !audit {
+        p.save();
+        tray(h, NIM_DELETE, "");
+    }
+    p.keyboard(false);
+    DestroyWindow(h);
+    result.map(|_| p.restart)
+}
+pub unsafe fn run(args: &[String]) -> Result<bool, String> {
+    let suffix = if args.iter().any(|a| a == "--test") {
+        "Test"
+    } else if args.iter().any(|a| a == "--audit") {
+        "Audit"
+    } else {
+        ""
+    };
+    let guard = CreateMutexW(
+        null_mut(),
+        0,
+        wide(&format!("Local\\KimmixPetRust{suffix}")).as_ptr(),
+    );
+    if guard.is_null() {
+        return Err("Cannot create instance guard".into());
+    }
+    if GetLastError() == ERROR_ALREADY_EXISTS {
+        CloseHandle(guard);
+        return Ok(false);
+    }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+        .ok()
+        .map_err(|e| e.to_string())?;
+    let result = app(args);
+    CoUninitialize();
+    CloseHandle(guard);
+    result
+}
