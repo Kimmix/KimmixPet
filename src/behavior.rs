@@ -23,6 +23,10 @@ pub struct Behavior {
     last_key: Option<i64>,
     burst_start: i64,
     burst: u8,
+    last_event: Option<i64>,
+    last_gap: i64,
+    /// The configured keyboard auto-repeat interval.
+    pub repeat_gap: i64,
     ignore_keys_until: i64,
     down: (i32, i32),
     origin: (f64, f64),
@@ -172,13 +176,16 @@ impl Pet {
         if self.perched() {
             self.follow_window();
         }
-        if self.physics_enabled() && !self.perched() && !self.flying {
-            if self.now >= self.refresh_bounds {
-                self.place();
-            }
-            if self.y < self.floor_y() - 0.01 {
-                self.launch(0.0, 0.0, matches!(self.action, "SIT" | "LURK"));
-            }
+        if !self.perched() && !self.flying && self.now >= self.refresh_bounds {
+            // Monitors come and go even while he stands still.
+            self.place();
+        }
+        if self.physics_enabled()
+            && !self.perched()
+            && !self.flying
+            && self.y < self.floor_y() - 0.01
+        {
+            self.launch(0.0, 0.0, matches!(self.action, "SIT" | "LURK"));
         }
         if self.flying {
             self.fly(elapsed);
@@ -196,9 +203,6 @@ impl Pet {
             if self.perched() {
                 self.walk_ledge(elapsed);
             } else {
-                if self.now >= self.refresh_bounds {
-                    self.place();
-                }
                 self.face_travel();
                 let left = self.bounds.left;
                 let right = (self.bounds.right - self.w()).max(left);
@@ -335,6 +339,8 @@ impl Pet {
     pub fn reset_keys(&mut self) {
         self.behavior.burst = 0;
         self.behavior.last_key = None;
+        self.behavior.last_event = None;
+        self.behavior.last_gap = 0;
     }
 
     pub fn suppress_keys(&mut self) {
@@ -343,7 +349,18 @@ impl Pet {
     }
 
     pub fn key(&mut self) {
-        if self.hidden
+        // A held key is told apart by timing alone, because key data is never read.
+        // Driver timers jitter by one 15.6 ms tick.
+        let gap = self
+            .behavior
+            .last_event
+            .map_or(i64::MAX, |last| self.now - last);
+        let repeats = |gap: i64| (gap - self.behavior.repeat_gap).abs() <= 16;
+        let repeat = repeats(gap) && repeats(self.behavior.last_gap);
+        self.behavior.last_event = Some(self.now);
+        self.behavior.last_gap = gap;
+        if repeat
+            || self.hidden
             || !self.settings.typing
             || self.locked
             || self.now < self.behavior.ignore_keys_until
@@ -543,6 +560,24 @@ impl Pet {
         self.show_frame(first + landing);
     }
 
+    /// Holds one key down and returns each animation seen.
+    fn hold_key(&mut self, repeats: usize) -> Vec<&'static str> {
+        let mut seen = vec![self.action];
+        for step in 0..=repeats {
+            self.now += match step {
+                0 => 0,
+                1 => 500,
+                _ => [31, 47][step % 2],
+            };
+            self.key();
+            self.tick();
+            if seen.last() != Some(&self.action) {
+                seen.push(self.action);
+            }
+        }
+        seen
+    }
+
     pub fn check_behavior(&self) -> Result<(), String> {
         let mut pet = Self::new();
         pet.test = true;
@@ -550,6 +585,7 @@ impl Pet {
         pet.settings.gravity = false;
         pet.settings.sleep = false;
         pet.settings.roam = false;
+        pet.behavior.repeat_gap = 33;
 
         require(
             pet.durations.len() == 303 && pet.clips.len() == 24,
@@ -731,13 +767,13 @@ impl Pet {
         pet.tick();
         require(pet.action == "IDLE", "Short keyboard burst")?;
         pet.now += 850;
-        for _ in 0..9 {
-            pet.now += 40;
+        for step in 0..9 {
+            pet.now += [70, 55][step % 2];
             pet.key();
         }
         pet.tick();
         require(pet.action == "IDLE", "Keyboard burst gap and count")?;
-        pet.now += 40;
+        pet.now += 55;
         pet.key();
         pet.tick();
         require(pet.action == "LAPTOP", "Typing burst")?;
@@ -748,9 +784,26 @@ impl Pet {
         pet.now += 3000;
         pet.tick();
         require(pet.action == "IDLE", "Typing timeout")?;
+
+        pet.decision = i64::MAX;
+        pet.now += 1000;
+        require(pet.hold_key(60) == ["IDLE"], "Held key is not typing")?;
+        pet.now += 1000;
+        for step in 0..10 {
+            pet.now += [70, 55][step % 2];
+            pet.key();
+        }
+        pet.tick();
+        require(pet.action == "LAPTOP", "Typing before held key")?;
+        pet.now += 100;
+        require(
+            pet.hold_key(120) == ["LAPTOP", "IDLE"],
+            "Held key does not prolong typing",
+        )?;
+
         pet.react("IDLE");
-        for _ in 0..10 {
-            pet.now += 40;
+        for step in 0..10 {
+            pet.now += [70, 55][step % 2];
             pet.key();
         }
         require(pet.behavior.burst == 0, "Typing suppression after reaction")?;
@@ -793,4 +846,30 @@ fn require(condition: bool, check: &str) -> Result<(), String> {
     } else {
         Err(format!("Behavior self-test failed: {check}"))
     }
+}
+
+#[test]
+fn stranded_pet_returns() {
+    let mut pet = Pet::new();
+    pet.test = true;
+    pet.settings.gravity = false;
+    pet.settings.roam = false;
+    pet.settings.sleep = false;
+    pet.play("IDLE", 0, 0);
+    let free = (
+        f64::from(pet.bounds.left + 200),
+        f64::from(pet.bounds.top + 200),
+    );
+    (pet.x, pet.y) = free;
+    pet.now = 10_000;
+    pet.tick();
+    assert_eq!((pet.x, pet.y), free);
+    // As if his monitor was unplugged.
+    (pet.x, pet.y) = (-100_000.0, 100_000.0);
+    pet.now = pet.refresh_bounds;
+    pet.tick();
+    assert!(pet.x >= f64::from(pet.bounds.left));
+    assert!(pet.x + f64::from(pet.w()) <= f64::from(pet.bounds.right));
+    assert!(pet.y >= f64::from(pet.bounds.top));
+    assert!(pet.y + f64::from(pet.h()) <= f64::from(pet.bounds.bottom));
 }

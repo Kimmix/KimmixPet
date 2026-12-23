@@ -28,6 +28,9 @@ pub struct Physics {
     trail: VecDeque<(i64, POINT)>,
     platforms: Vec<(HWND, RECT)>,
     scan_due: i64,
+    exposed: bool,
+    covered_since: Option<i64>,
+    cover_due: i64,
 }
 
 struct WindowEntry {
@@ -129,6 +132,11 @@ fn process_id(id: HWND) -> u32 {
 
 fn contains(rect: RECT, x: i32, y: i32) -> bool {
     x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+}
+
+/// Whether any of the windows in front of a ledge hides this point of it.
+fn covered(mut front: impl Iterator<Item = RECT>, x: i32, y: i32) -> bool {
+    front.any(|rect| contains(rect, x, y))
 }
 
 impl Pet {
@@ -252,6 +260,9 @@ impl Pet {
         self.physics.perch = id;
         self.physics.perch_process = pid;
         self.physics.perch_fraction = fraction;
+        self.physics.exposed = false;
+        self.physics.covered_since = None;
+        self.physics.cover_due = 0;
         self.flying = false;
         if !dropping || !self.physics_enabled() {
             self.locked = false;
@@ -333,12 +344,45 @@ impl Pet {
             .and_then(|rect| self.seat(rect, self.physics.perch_fraction))
     }
 
+    /// True once another window has hidden a previously visible seat for long enough.
+    fn perch_covered(&mut self) -> bool {
+        if self.now < self.physics.cover_due {
+            return false;
+        }
+        self.physics.cover_due = self.now + 250;
+        let windows = list_windows(self.hwnd, self.min_window_width(), true);
+        let hidden = windows
+            .iter()
+            .position(|window| window.id == self.physics.perch)
+            .is_some_and(|i| {
+                covered(
+                    windows[..i].iter().map(|window| window.rect),
+                    self.x as i32 + self.w() / 2,
+                    windows[i].rect.top,
+                )
+            });
+        if !hidden {
+            self.physics.exposed = true;
+            self.physics.covered_since = None;
+            return false;
+        }
+        // Longer than the fullscreen debounce of up to 800 ms, so that a fullscreen
+        // app hides him instead of making him fall.
+        self.physics.exposed
+            && self.now - *self.physics.covered_since.get_or_insert(self.now) >= 1200
+    }
+
     pub fn follow_window(&mut self) {
-        if let Some(seat) = self.current_seat() {
-            if self.x != f64::from(seat.x) || self.y != f64::from(seat.y) {
-                self.set_seat(seat);
-            }
-        } else if self.physics_enabled() {
+        let seat = self.current_seat();
+        if let Some(seat) = seat
+            && (self.x != f64::from(seat.x) || self.y != f64::from(seat.y))
+        {
+            self.set_seat(seat);
+        }
+        if seat.is_some() && !self.perch_covered() {
+            return;
+        }
+        if self.physics_enabled() {
             self.drop_window();
         } else {
             self.detach(true);
@@ -384,6 +428,16 @@ impl Pet {
         self.play(if sleepy { "DOZE" } else { "FALL" }, 0, 0);
     }
 
+    /// A held pose picked mid-fall waits for the landing instead of replacing the fall.
+    pub fn hold_after_fall(&mut self, pose: &'static str) {
+        self.locked = true;
+        self.return_pose = pose;
+        if self.physics.sleepy {
+            self.physics.sleepy = false;
+            self.play("FALL", 0, 0);
+        }
+    }
+
     fn terminal(&self) -> f64 {
         (f64::from(self.h()) * 12.0).clamp(1150.0, 2350.0)
     }
@@ -425,11 +479,13 @@ impl Pet {
             if center < f64::from(rect.left) || center >= f64::from(rect.right) {
                 continue;
             }
-            let covered = platforms[..i]
-                .iter()
-                .any(|&(_, front)| contains(front, center as i32, rect.top));
+            let hidden = covered(
+                platforms[..i].iter().map(|&(_, front)| front),
+                center as i32,
+                rect.top,
+            );
             let fraction = (center - f64::from(rect.left)) / f64::from(rect.right - rect.left);
-            if covered || unsafe { IsZoomed(id) } != 0 || self.seat(rect, fraction).is_none() {
+            if hidden || unsafe { IsZoomed(id) } != 0 || self.seat(rect, fraction).is_none() {
                 continue;
             }
             top = ledge;
@@ -937,6 +993,7 @@ impl Pet {
             "drop on title bar",
         )?;
         self.detach(true);
+        self.check_cover(upper.hwnd, left, top)?;
 
         self.settings.gravity = true;
         self.settings.platforms = true;
@@ -1051,6 +1108,61 @@ impl Pet {
         self.follow_window();
         self.finish_test_flight()?;
         require(self.y == self.floor_y(), "last platform closed")
+    }
+
+    fn wait_perched(&mut self, ms: i64) {
+        for _ in 0..ms / 50 {
+            self.now += 50;
+            if self.perched() {
+                self.follow_window();
+            }
+        }
+    }
+
+    fn check_cover(&mut self, ledge: HWND, left: i32, top: i32) -> Result<(), String> {
+        self.settings.gravity = true;
+        self.settings.platforms = false;
+        self.perch(ledge);
+        self.wait_perched(500);
+        require(self.perched(), "exposed perch")?;
+        // Created later, so it is in front of the ledge.
+        let cover = PhysicsProbe::new(left, top - 40, 410, 100)?;
+        let hide = || cover.move_to(left, top - 40, 410, 100);
+        let show = || cover.move_to(left + 600, top - 40, 410, 100);
+        self.wait_perched(1000);
+        require(self.perched(), "briefly covered perch")?;
+        show();
+        self.wait_perched(500);
+        hide();
+        self.wait_perched(1000);
+        require(self.perched(), "cover time starts over")?;
+        self.wait_perched(600);
+        require(!self.perched() && self.flying, "covered perch falls")?;
+        self.finish_test_flight()?;
+
+        self.perch(ledge);
+        self.wait_perched(3000);
+        require(self.perched(), "perch on a covered window")?;
+        show();
+        self.wait_perched(500);
+        hide();
+        self.wait_perched(2000);
+        require(self.flying, "covered again after exposure")?;
+        self.finish_test_flight()?;
+
+        self.settings.gravity = false;
+        show();
+        self.x = f64::from(left + 130);
+        self.y = self.floor_y();
+        let desktop = (self.x, self.y);
+        self.perch(ledge);
+        self.wait_perched(500);
+        hide();
+        self.wait_perched(2000);
+        require(
+            !self.perched() && !self.flying && (self.x, self.y) == desktop,
+            "covered perch without gravity",
+        )
     }
 
     fn limit_test_scene(&mut self, upper: HWND, lower: HWND) {

@@ -132,6 +132,21 @@ impl Pet {
         if self.keys == on {
             return;
         }
+        if on {
+            // Speeds 0 to 31 span about 2.5 to 30 repeats a second.
+            let mut speed = 0u32;
+            self.behavior.repeat_gap = if SystemParametersInfoW(
+                SPI_GETKEYBOARDSPEED,
+                0,
+                (&raw mut speed).cast(),
+                0,
+            ) != 0
+            {
+                (1000.0 / (2.5 + 27.5 * f64::from(speed) / 31.0)).round() as i64
+            } else {
+                33
+            };
+        }
         let device = RAWINPUTDEVICE {
             usUsagePage: 1,
             usUsage: 6,

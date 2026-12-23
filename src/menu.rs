@@ -175,7 +175,12 @@ impl Pet {
         match id {
             1 => {
                 self.active_signal = None;
-                self.react("IDLE")
+                if self.flying {
+                    self.locked = false;
+                    self.return_pose = "IDLE";
+                } else {
+                    self.react("IDLE")
+                }
             }
             2 => self.detach(true),
             10 => self.toggle_gravity(),
@@ -227,13 +232,23 @@ impl Pet {
             }
             100..=109 => {
                 let key = POSES[id - 100].0;
-                self.locked = !matches!(key, "JUMP" | "STAND" | "STAND_D");
-                self.play(key, 0, 0)
+                let held = !matches!(key, "JUMP" | "STAND" | "STAND_D");
+                if held && self.flying {
+                    self.hold_after_fall(key)
+                } else {
+                    self.locked = held;
+                    self.play(key, 0, 0)
+                }
             }
             110..=119 => self.react(POSES[id - 100].0),
             120..=122 => {
-                self.locked = true;
-                self.play(MUSIC[id - 120].0, 0, 0)
+                let key = MUSIC[id - 120].0;
+                if self.flying {
+                    self.hold_after_fall(key)
+                } else {
+                    self.locked = true;
+                    self.play(key, 0, 0)
+                }
             }
             200.. => {
                 if let Some((h, _)) = windows.get(id - 200) {
@@ -285,5 +300,39 @@ fn commands() {
         assert_ne!(serde_json::to_value(&p.settings).unwrap(), initial);
         unsafe { p.select(id, &[]) };
         assert_eq!(serde_json::to_value(&p.settings).unwrap(), initial);
+    }
+}
+
+#[test]
+fn picks_during_a_fall() {
+    for (id, pose, sleepy) in [
+        (106, "BOX", false),
+        (106, "BOX", true),
+        (121, "MUSIC_CHILL", false),
+        (121, "MUSIC_CHILL", true),
+        (1, "IDLE", false),
+    ] {
+        let mut p = Pet::new();
+        p.test = true;
+        p.settings.platforms = false;
+        p.settings.sleep = false;
+        p.settings.roam = false;
+        p.now = 10_000;
+        p.x = f64::from(p.bounds.left + 200);
+        p.y = p.floor_y() - 100.0;
+        if id == 1 {
+            p.locked = true;
+            p.play("BOX", 0, 0);
+        }
+        p.launch(0.0, 0.0, sleepy);
+        unsafe { p.select(id, &[]) };
+        assert!(p.flying);
+        assert_eq!(p.action, if sleepy && id == 1 { "DOZE" } else { "FALL" });
+        for _ in 0..200 {
+            p.now += 16;
+            p.tick();
+        }
+        assert!(!p.flying);
+        assert_eq!((p.action, p.locked), (pose, id != 1), "{id} {sleepy}");
     }
 }
