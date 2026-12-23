@@ -2,6 +2,10 @@
 
 Run **dist/Kimmix Desktop Pet Rust.exe**. The executable includes the 303-frame sprite sheet, 24 animation tags, icon and C runtime. It uses native Windows APIs and needs neither .NET nor Aseprite. A build from a fresh clone creates the executable with `.\Release.ps1`.
 
+## Licensing
+
+The [MIT License](LICENSE) covers the source code, scripts and software documentation. Kimmix reserves all rights to the [character artwork and assets](ASSETS-LICENSE.md). You may build and run the pet for free for personal, noncommercial use. To redistribute a build, replace the Kimmix assets or obtain written permission from Kimmix.
+
 ## Controls
 
 - Click to jump, double-click to flop, drag and release to drop or throw. Rub back and forth over Kimmix's head to pat him.
