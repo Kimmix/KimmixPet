@@ -5,7 +5,10 @@ use std::{collections::HashMap, fs, path::PathBuf, ptr::null_mut, time::Instant}
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::*,
-    UI::WindowsAndMessaging::*,
+    UI::{
+        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        WindowsAndMessaging::*,
+    },
 };
 mod audio;
 mod audit;
@@ -16,6 +19,7 @@ mod native;
 mod physics;
 mod render;
 mod signal;
+mod startup;
 use behavior::Behavior;
 use physics::Physics;
 
@@ -128,7 +132,10 @@ struct Pet {
     last_tick: i64,
     awake_until: i64,
     refresh_bounds: i64,
-    click_due: i64,
+    /// A click pressed before this is the second of a double click.
+    double_until: i64,
+    /// Display scaling factor of the monitor he is on.
+    dpi: f64,
     locked: bool,
     drag: bool,
     pressed: bool,
@@ -159,7 +166,7 @@ struct Pet {
     restart: bool,
     quit: bool,
     audio: audio::Audio,
-    active_signal: Option<signal::Active>,
+    signals: signal::Signals,
 }
 #[derive(Deserialize)]
 struct Tag<'a> {
@@ -207,12 +214,26 @@ fn monitor(x: i32, y: i32) -> Option<MONITORINFO> {
     };
     (found != 0).then_some(m)
 }
+/// The display scaling factor of the nearest monitor, 1 at 96 DPI.
+fn monitor_scale(x: i32, y: i32) -> Option<f64> {
+    let (mut dpi_x, mut dpi_y) = (0, 0);
+    let status = unsafe {
+        GetDpiForMonitor(
+            MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
+            MDT_EFFECTIVE_DPI,
+            &mut dpi_x,
+            &mut dpi_y,
+        )
+    };
+    (status == 0 && dpi_x != 0).then(|| f64::from(dpi_x) / 96.0)
+}
 impl Pet {
     fn new() -> Self {
         let data = sheet();
         Self {
             dir: -1,
             facing: 1,
+            dpi: 1.0,
             action: "IDLE",
             return_pose: "IDLE",
             bounds: monitor(0, 0).map(|m| m.rcWork).unwrap_or_default(),
@@ -234,8 +255,12 @@ impl Pet {
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         low + ((self.seed >> 32) % (high - low) as u64) as i32
     }
+    /// Screen pixels per sprite pixel: the chosen size at the display's scaling.
+    fn scale(&self) -> f64 {
+        self.settings.size * self.dpi
+    }
     fn scaled(&self, n: i32) -> i32 {
-        (n as f64 * self.settings.size).round_ties_even() as i32
+        (n as f64 * self.scale()).round_ties_even() as i32
     }
     fn w(&self) -> i32 {
         self.scaled(80)
@@ -243,11 +268,35 @@ impl Pet {
     fn h(&self) -> i32 {
         self.scaled(68)
     }
+    /// Tests and audits keep the current factor so that they do not depend on the PC.
+    fn display_factor(&self, x: i32, y: i32) -> f64 {
+        if self.test || self.audit {
+            return self.dpi;
+        }
+        monitor_scale(x, y).unwrap_or(self.dpi)
+    }
+    /// Changes his pixel size around the middle of his feet and returns how far the
+    /// top left corner moved.
+    fn rescale(&mut self, size: f64, dpi: f64) -> (f64, f64) {
+        let (w, h) = (self.w(), self.h());
+        self.settings.size = size;
+        self.dpi = dpi;
+        let dx = ((w - self.w()) / 2) as f64;
+        let dy = (h - self.h()) as f64;
+        self.x += dx;
+        self.y += dy;
+        (dx, dy)
+    }
     fn place(&mut self) {
         self.refresh_bounds = self.now + 2000;
-        let Some(m) = monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2) else {
+        let (x, y) = (self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2);
+        let Some(m) = monitor(x, y) else {
             return;
         };
+        let dpi = self.display_factor(x, y);
+        if dpi != self.dpi {
+            self.rescale(self.settings.size, dpi);
+        }
         let r = m.rcWork;
         self.bounds = r;
         self.x = self
@@ -341,7 +390,7 @@ fn main() -> std::process::ExitCode {
                     MessageBoxW(
                         null_mut(),
                         native::wide(&e).as_ptr(),
-                        windows_sys::w!("Kimmix Rust"),
+                        windows_sys::w!("Kimmix"),
                         MB_ICONERROR,
                     );
                 }
@@ -350,4 +399,18 @@ fn main() -> std::process::ExitCode {
         }
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[test]
+fn display_scaling_keeps_feet_and_chosen_size() {
+    let mut p = Pet::new();
+    (p.x, p.y) = (500.0, 400.0);
+    let (center, bottom) = (p.x + f64::from(p.w() / 2), p.y + f64::from(p.h()));
+    for dpi in [1.5, 2.25, 1.0] {
+        p.rescale(p.settings.size, dpi);
+        assert_eq!((p.w(), p.h()), ((240.0 * dpi) as i32, (204.0 * dpi) as i32));
+        assert_eq!(p.x + f64::from(p.w() / 2), center);
+        assert_eq!(p.y + f64::from(p.h()), bottom);
+        assert_eq!(p.settings.size, 3.0);
+    }
 }

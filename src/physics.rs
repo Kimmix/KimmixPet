@@ -232,10 +232,25 @@ impl Pet {
     }
 
     fn set_seat(&mut self, seat: POINT) {
+        self.refresh_bounds = self.now + 2000;
         self.x = f64::from(seat.x);
         self.y = f64::from(seat.y);
-        if let Some(work) = work_area(seat.x + self.w() / 2, seat.y + self.h() / 2) {
+        // The point on the ledge is the same at every size, so scaling cannot
+        // move him back and forth between two displays.
+        let dpi = self.display_factor(seat.x + self.w() / 2, seat.y + self.scaled(60));
+        if dpi != self.dpi {
+            self.rescale(self.settings.size, dpi);
+        }
+        if let Some(work) = work_area(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2) {
             self.bounds = work;
+        }
+    }
+
+    /// Sits down, then again in case the new display changed his size.
+    fn take_seat(&mut self, seat: POINT) {
+        self.set_seat(seat);
+        if let Some(seat) = self.current_seat() {
+            self.set_seat(seat);
         }
     }
 
@@ -267,8 +282,7 @@ impl Pet {
         if !dropping || !self.physics_enabled() {
             self.locked = false;
         }
-        self.click_due = 0;
-        self.set_seat(seat);
+        self.take_seat(seat);
         if !dropping {
             self.play("IDLE", 0, 0);
         }
@@ -302,7 +316,7 @@ impl Pet {
             if center < f64::from(rect.left) || center > f64::from(rect.right) {
                 continue;
             }
-            let near = (feet - f64::from(rect.top)).abs() <= (10.0 * self.settings.size).max(18.0)
+            let near = (feet - f64::from(rect.top)).abs() <= (10.0 * self.scale()).max(18.0)
                 || (f64::from(cursor_y) - f64::from(rect.top)).abs() <= 16.0;
             let fraction = (center - f64::from(rect.left)) / f64::from(rect.right - rect.left);
             if (near && self.attach(id, fraction, true))
@@ -322,6 +336,7 @@ impl Pet {
         if restore {
             self.x = self.desk_x;
             self.y = self.desk_y;
+            self.dpi = self.display_factor(self.x as i32, self.y as i32);
             self.place();
         }
         if self.action == "PERCH" {
@@ -375,9 +390,12 @@ impl Pet {
     pub fn follow_window(&mut self) {
         let seat = self.current_seat();
         if let Some(seat) = seat
-            && (self.x != f64::from(seat.x) || self.y != f64::from(seat.y))
+            && (self.x != f64::from(seat.x)
+                || self.y != f64::from(seat.y)
+                || self.now >= self.refresh_bounds)
         {
-            self.set_seat(seat);
+            // Display scaling can change while the window stays put.
+            self.take_seat(seat);
         }
         if seat.is_some() && !self.perch_covered() {
             return;
@@ -411,7 +429,6 @@ impl Pet {
         self.physics.sleepy = sleepy;
         self.physics.bounced = false;
         self.physics.hard = false;
-        self.click_due = 0;
         self.physics.vx = vx;
         self.physics.vy = if target.is_null() {
             vy.min(self.terminal())
@@ -600,7 +617,7 @@ impl Pet {
         let width = f64::from(rect.right - rect.left);
         let center = f64::from(rect.left)
             + width * self.physics.perch_fraction
-            + self.dir as f64 * elapsed as f64 * 0.033 * self.settings.size;
+            + self.dir as f64 * elapsed as f64 * 0.033 * self.scale();
         self.physics.perch_fraction = ((center - f64::from(rect.left)) / width).clamp(0.0, 1.0);
         let Some(seat) = self.seat(rect, self.physics.perch_fraction) else {
             self.drop_window();

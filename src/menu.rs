@@ -27,7 +27,7 @@ const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_CHILL", "Headphone nod"),
     ("MUSIC_DANCE", "Equalizer dance"),
 ];
-const SIZES: [f64; 9] = [1., 1.25, 1.5, 1.75, 2., 3., 4., 5., 6.];
+pub(crate) const SIZES: [f64; 9] = [1., 1.25, 1.5, 1.75, 2., 3., 4., 5., 6.];
 const LEVELS: [&str; 4] = ["Moon", "Light", "Normal", "Heavy"];
 unsafe fn sub(root: HMENU, label: &str) -> HMENU {
     let menu = CreatePopupMenu();
@@ -48,6 +48,43 @@ unsafe fn item(menu: HMENU, id: usize, label: &str, on: bool) {
         wide(&label.replace('&', "&&")).as_ptr(),
     );
 }
+/// Shows the menu and runs the chosen command. He keeps animating while it is open.
+///
+/// # Safety
+/// Both pointers must be valid and not borrowed elsewhere. The menu's message loop
+/// animates through them, so only short borrows are taken here.
+pub unsafe fn open(pet: *mut Pet, renderer: *mut render::Renderer, start: Instant) {
+    let ((root, windows), hwnd) = {
+        let pet = &mut *pet;
+        pet.menu_opened();
+        (pet.build_menu(), pet.hwnd)
+    };
+    let pt = cursor();
+    let previous = GetForegroundWindow();
+    SetForegroundWindow(hwnd);
+    SetTimer(hwnd, 1, 12, None);
+    let id = native::animate_during((pet, renderer, start), || {
+        TrackPopupMenu(
+            root,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            null_mut(),
+        )
+    }) as usize;
+    DestroyMenu(root);
+    // Give the keyboard back unless the user already moved to another window.
+    if !previous.is_null() && GetForegroundWindow() == hwnd {
+        SetForegroundWindow(previous);
+    }
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    let pet = &mut *pet;
+    pet.now = start.elapsed().as_millis() as i64;
+    pet.select(id, &windows);
+    pet.menu_open = false;
+}
 impl Pet {
     pub fn home(&mut self) {
         if self.pressed {
@@ -56,6 +93,7 @@ impl Pet {
         self.flying = false;
         self.detach(false);
         let pt = cursor();
+        self.dpi = self.display_factor(pt.x, pt.y);
         let r = monitor(pt.x, pt.y).map_or(self.bounds, |m| m.rcWork);
         self.x = (r.right - self.w() - 35) as _;
         self.y = (r.bottom - self.h()) as _;
@@ -64,12 +102,7 @@ impl Pet {
         self.react("IDLE");
     }
     fn resize(&mut self, size: f64) {
-        let (w, h) = (self.w(), self.h());
-        self.settings.size = size;
-        let dx = ((w - self.w()) / 2) as f64;
-        let dy = (h - self.h()) as f64;
-        self.x += dx;
-        self.y += dy;
+        let (dx, dy) = self.rescale(size, self.dpi);
         if self.perched() {
             self.desk_x += dx;
             self.desk_y += dy;
@@ -78,7 +111,7 @@ impl Pet {
             self.place()
         }
     }
-    pub unsafe fn menu(&mut self, start: Instant) {
+    unsafe fn build_menu(&self) -> (HMENU, Vec<(HWND, String)>) {
         let s = &self.settings;
         let root = CreatePopupMenu();
         item(root, 1, "Automatic", !self.locked);
@@ -145,36 +178,33 @@ impl Pet {
         {
             item(root, 50 + i, name, on)
         }
+        let startup = !self.test && !self.audit && startup::enabled(startup::NAME);
+        item(root, 56, "Start with Windows", startup);
         AppendMenuW(root, MF_SEPARATOR, 0, null_mut());
         item(root, 60, "Bring home", false);
         item(root, 61, "Restart Kimmix", false);
         item(root, 62, "Quit Kimmix", false);
-        let pt = cursor();
-        let previous = GetForegroundWindow();
-        SetForegroundWindow(self.hwnd);
-        let id = TrackPopupMenu(
-            root,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            0,
-            self.hwnd,
-            null_mut(),
-        ) as usize;
-        DestroyMenu(root);
-        // Give the keyboard back unless the user already moved to another window.
-        if !previous.is_null() && GetForegroundWindow() == self.hwnd {
-            SetForegroundWindow(previous);
+        (root, windows)
+    }
+    fn toggle_startup(&mut self) {
+        if self.test || self.audit {
+            return;
         }
-        PostMessageW(self.hwnd, WM_NULL, 0, 0);
-        self.now = start.elapsed().as_millis() as i64;
-        self.select(id, &windows);
+        if !startup::set(startup::NAME, !startup::enabled(startup::NAME)) {
+            unsafe {
+                native::tray(
+                    self.hwnd,
+                    windows_sys::Win32::UI::Shell::NIM_MODIFY,
+                    "Kimmix • Unable to change startup",
+                )
+            }
+        }
     }
     unsafe fn select(&mut self, id: usize, windows: &[(HWND, String)]) {
         let s = &mut self.settings;
         match id {
             1 => {
-                self.active_signal = None;
+                self.signals = Default::default();
                 if self.flying {
                     self.locked = false;
                     self.return_pose = "IDLE";
@@ -223,8 +253,9 @@ impl Pet {
             }
             55 => {
                 s.signals = !s.signals;
-                self.active_signal = None;
+                self.signals = Default::default();
             }
+            56 => self.toggle_startup(),
             60 => self.home(),
             61 | 62 => {
                 self.restart = id == 61;

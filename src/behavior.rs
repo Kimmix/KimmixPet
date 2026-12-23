@@ -114,7 +114,7 @@ impl Pet {
     }
 
     pub fn schedule(&self) -> u32 {
-        if self.menu_open || (self.pressed && !self.drag) {
+        if self.pressed && !self.drag {
             return 100;
         }
         let mut deadline = self.next;
@@ -123,9 +123,6 @@ impl Pet {
         }
         if self.until != 0 {
             deadline = deadline.min(self.until);
-        }
-        if self.click_due != 0 {
-            deadline = deadline.min(self.click_due);
         }
         let mut delay = (deadline - self.now).clamp(1, 350);
         if !self.pressed {
@@ -145,10 +142,12 @@ impl Pet {
         delay as u32
     }
 
-    pub fn menu_closed(&mut self) {
-        self.menu_open = false;
-        self.last_tick = self.now;
-        self.next = self.now + 100;
+    pub fn menu_opened(&mut self) {
+        self.menu_open = true;
+        // He does not walk away from his own menu.
+        if !self.locked && self.action == "WALK" {
+            self.play("IDLE", 0, 0);
+        }
     }
 
     pub fn face_travel(&mut self) {
@@ -163,8 +162,11 @@ impl Pet {
     pub fn tick(&mut self) {
         let elapsed = (self.now - self.last_tick).clamp(0, 75);
         self.last_tick = self.now;
-        if self.menu_open || self.hidden {
+        if self.hidden {
             return;
+        }
+        if self.menu_open {
+            self.decision = self.decision.max(self.now + 1000);
         }
         if self.pressed {
             if self.drag && self.now >= self.next {
@@ -191,22 +193,18 @@ impl Pet {
             self.fly(elapsed);
             return;
         }
-        if self.click_due != 0 && self.now >= self.click_due {
-            self.click_due = 0;
-            self.react("JUMP");
-        }
-        if !self.locked && self.click_due == 0 && self.tick_automatic() {
+        if !self.locked && self.tick_automatic() {
             return;
         }
 
-        if self.action == "WALK" && self.click_due == 0 {
+        if self.action == "WALK" {
             if self.perched() {
                 self.walk_ledge(elapsed);
             } else {
                 self.face_travel();
                 let left = self.bounds.left;
                 let right = (self.bounds.right - self.w()).max(left);
-                let distance = f64::from(self.dir) * elapsed as f64 * 0.033 * self.settings.size;
+                let distance = f64::from(self.dir) * elapsed as f64 * 0.033 * self.scale();
                 self.x = (self.x + distance).clamp(f64::from(left), f64::from(right));
             }
         }
@@ -395,7 +393,6 @@ impl Pet {
     pub fn stroke(&mut self, x: f64, y: f64) {
         if self.menu_open
             || self.pressed
-            || self.click_due != 0
             || self.audit
             || !(17.0..=54.0).contains(&x)
             || !(18.0..=38.0).contains(&y)
@@ -439,8 +436,8 @@ impl Pet {
         self.reset_stroke();
         self.pressed = true;
         self.drag = false;
-        self.behavior.second_click = self.click_due != 0 && self.now <= self.click_due;
-        self.click_due = 0;
+        self.behavior.second_click = self.double_until != 0 && self.now <= self.double_until;
+        self.double_until = 0;
         self.behavior.down = (x, y);
         self.behavior.origin = (self.x, self.y);
         self.clear_trail();
@@ -488,8 +485,9 @@ impl Pet {
             if self.behavior.second_click {
                 self.react("SIT_D");
             } else {
+                self.react("JUMP");
                 // SAFETY: no arguments, and Win32 supplies the configured interval.
-                self.click_due = self.now + i64::from(unsafe { GetDoubleClickTime() });
+                self.double_until = self.now + i64::from(unsafe { GetDoubleClickTime() });
             }
         }
     }
@@ -668,25 +666,26 @@ impl Pet {
         pet.settings.music = "MUSIC_DJ".into();
         pet.press(10, 10);
         pet.release(10, 10);
-        let click_due = pet.click_due;
-        require(click_due > pet.now, "Windows click deadline")?;
-        pet.now = click_due - 1;
-        pet.tick();
-        require(pet.action == "IDLE", "Deferred single click priority")?;
-        pet.now = click_due;
-        pet.tick();
         require(pet.action == "JUMP", "Single click")?;
+        require(pet.double_until > pet.now, "Windows double click time")?;
+        pet.tick();
+        require(pet.action == "JUMP", "Single click priority")?;
         pet.music_playing = false;
         for _ in 0..7 {
             pet.advance();
         }
         require(pet.action == "IDLE", "Jump completion")?;
+        pet.now = pet.double_until + 1;
         pet.press(10, 10);
         pet.release(10, 10);
-        pet.now = pet.click_due - 1;
-        pet.press(10, 10);
-        pet.release(10, 10);
-        require(pet.action == "SIT_D" && pet.click_due == 0, "Double click")?;
+        require(pet.action == "JUMP", "Slow clicks stay single")?;
+        for expected in ["SIT_D", "JUMP", "SIT_D"] {
+            pet.now = pet.double_until.max(pet.now);
+            pet.press(10, 10);
+            pet.release(10, 10);
+            require(pet.action == expected, "Double click")?;
+        }
+        require(pet.double_until == 0, "Double click is consumed")?;
         pet.now = pet.until;
         pet.tick();
         require(pet.action == "STAND_D", "Double click recovery")?;
@@ -872,4 +871,33 @@ fn stranded_pet_returns() {
     assert!(pet.x + f64::from(pet.w()) <= f64::from(pet.bounds.right));
     assert!(pet.y >= f64::from(pet.bounds.top));
     assert!(pet.y + f64::from(pet.h()) <= f64::from(pet.bounds.bottom));
+}
+
+#[test]
+fn menu_keeps_him_animated_in_place() {
+    let mut pet = Pet::new();
+    pet.test = true;
+    pet.settings.sleep = false;
+    pet.settings.platforms = false;
+    pet.now = 10_000;
+    pet.x = f64::from(pet.bounds.left + 200);
+    pet.y = pet.floor_y();
+    pet.play("WALK", 5000, 0);
+    pet.menu_opened();
+    assert_eq!(pet.action, "IDLE");
+    let (first, x) = (pet.frame, pet.x);
+    let mut moved = false;
+    for _ in 0..3000 {
+        pet.now += 10;
+        pet.tick();
+        moved |= pet.frame != first;
+        assert_eq!((pet.action, pet.x), ("IDLE", x));
+    }
+    assert!(moved);
+    pet.y = pet.floor_y() - 100.0;
+    for _ in 0..200 {
+        pet.now += 16;
+        pet.tick();
+    }
+    assert!(pet.menu_open && !pet.flying && pet.y == pet.floor_y());
 }

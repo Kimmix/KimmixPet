@@ -1,13 +1,27 @@
 use super::*;
 use std::io::Cursor;
 
+/// Nearest-neighbor source pixel of the 80 x 68 sprite for each output pixel.
+fn scale_map(map: &mut Vec<usize>, w: i32, h: i32, facing: i32) {
+    map.clear();
+    for y in 0..h {
+        for x in 0..w {
+            let sx = (2 * x + 1) * 80 / (2 * w);
+            map.push(
+                (((2 * y + 1) * 68 / (2 * h)) * 80 + if facing < 0 { 79 - sx } else { sx })
+                    as usize,
+            );
+        }
+    }
+}
+
 pub struct Renderer {
     frames: Vec<Vec<u32>>,
     dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
     bits: *mut u32,
-    last: Option<(usize, i32, i32)>,
+    last: Option<(usize, i32, i32, i32)>,
     pos: Option<(i32, i32)>,
     map: Vec<usize>,
 }
@@ -90,7 +104,7 @@ impl Renderer {
     pub unsafe fn draw(&mut self, p: &Pet) -> Result<(), String> {
         let (w, h) = (p.w(), p.h());
         let pos = (p.x.round_ties_even() as i32, p.y.round_ties_even() as i32);
-        let key = (p.frame, w, p.facing);
+        let key = (p.frame, w, h, p.facing);
         let meter = p.action == "MUSIC_DJ" && p.settings.dj_meter;
         if self.last == Some(key) && !meter {
             if self.pos != Some(pos) {
@@ -107,24 +121,15 @@ impl Renderer {
             self.pos = Some(pos);
             return Ok(());
         }
-        if self.last.is_none_or(|(_, width, _)| width != w) {
+        // Display scaling allows sizes that differ in only one dimension.
+        let resized = self
+            .last
+            .is_none_or(|(_, width, height, _)| (width, height) != (w, h));
+        if resized {
             self.resize(w, h)?;
         }
-        if self
-            .last
-            .is_none_or(|(_, width, f)| width != w || f != p.facing)
-        {
-            self.map.clear();
-            for y in 0..h {
-                for x in 0..w {
-                    let sx = (2 * x + 1) * 80 / (2 * w);
-                    self.map.push(
-                        (((2 * y + 1) * 68 / (2 * h)) * 80
-                            + if p.facing < 0 { 79 - sx } else { sx })
-                            as usize,
-                    );
-                }
-            }
+        if resized || self.last.is_some_and(|(.., f)| f != p.facing) {
+            scale_map(&mut self.map, w, h, p.facing);
         }
         let mut scratch;
         let mut source = &self.frames[p.frame];
@@ -212,5 +217,23 @@ impl Renderer {
         p.facing = 1;
         p.play("IDLE", 0, 0);
         self.draw(p)
+    }
+}
+
+#[test]
+fn scaled_maps_stay_inside_the_sprite() {
+    let mut p = Pet::new();
+    let mut map = Vec::new();
+    for size in menu::SIZES {
+        for dpi in [1., 1.25, 1.5, 1.75, 2., 2.25, 2.5, 3.] {
+            (p.settings.size, p.dpi) = (size, dpi);
+            let (w, h) = (p.w(), p.h());
+            for (facing, first, last) in [(1, 0, 5439), (-1, 79, 5360)] {
+                scale_map(&mut map, w, h, facing);
+                assert_eq!(map.len(), (w * h) as usize);
+                assert!(map.iter().all(|&i| i < 80 * 68));
+                assert_eq!((map[0], map[map.len() - 1]), (first, last));
+            }
+        }
     }
 }

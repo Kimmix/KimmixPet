@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::{
@@ -25,7 +26,34 @@ const TRAY: u32 = WM_APP + 1;
 const SHELL_EVENT: u32 = WM_APP + 4;
 const LOST: u32 = WM_APP + 2;
 const EXIT: u32 = WM_APP + 3;
-const TIP: &str = "Kimmix Rust • Left click to bring home • Right click for options";
+const TIP: &str = "Kimmix • Left click to bring home • Right click for options";
+type Scene = (*mut Pet, *mut render::Renderer, Instant);
+thread_local! {
+    // Set only while a menu is open, and taken while a frame is being made.
+    static MENU_SCENE: Cell<Option<Scene>> = const { Cell::new(None) };
+}
+
+/// Runs a modal loop during which `proc` may animate the scene from timer 1.
+///
+/// # Safety
+/// The scene's pointers must stay valid and unborrowed until `modal` returns.
+pub unsafe fn animate_during<T>(scene: Scene, modal: impl FnOnce() -> T) -> T {
+    MENU_SCENE.set(Some(scene));
+    let result = modal();
+    MENU_SCENE.set(None);
+    result
+}
+unsafe fn menu_timer(h: HWND) {
+    let Some(scene) = MENU_SCENE.take() else {
+        return;
+    };
+    let (pet, renderer) = (&mut *scene.0, &mut *scene.1);
+    pet.now = scene.2.elapsed().as_millis() as i64;
+    pet.step();
+    pet.present(renderer);
+    SetTimer(h, 1, pet.delay(), None);
+    MENU_SCENE.set(Some(scene));
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         SHELL_EVENT => {
@@ -41,7 +69,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         signal::MESSAGE => {
-            signal::receive(w);
+            signal::receive(w, l);
+            0
+        }
+        // The main loop takes its own timers, so these arrive from a menu's loop.
+        WM_TIMER => {
+            menu_timer(h);
             0
         }
         // Clicks and drags leave the keyboard with the app the user is typing in.
@@ -191,7 +224,6 @@ impl Pet {
         }
         self.hidden = scan.found;
         if self.hidden {
-            self.click_due = 0;
             self.reset_stroke();
             self.keyboard(false);
             self.update_audio();
@@ -202,6 +234,35 @@ impl Pet {
             self.last_tick = self.now;
             self.next = self.now + 100;
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+    /// Advances everything by one timer tick.
+    fn step(&mut self) {
+        if self.hidden {
+            return;
+        }
+        if !self.audit {
+            self.read_signals();
+        }
+        self.update_audio();
+        self.tick();
+    }
+    unsafe fn present(&self, renderer: &mut render::Renderer) {
+        // A failed draw is retried on the next timer, because display changes
+        // and locked sessions can reject updates for a while.
+        if !self.hidden && renderer.draw(self).is_err() {
+            renderer.invalidate();
+        }
+    }
+    fn delay(&self) -> u32 {
+        if self.hidden {
+            return 400;
+        }
+        let delay = self.schedule().clamp(1, 350);
+        if self.action == "MUSIC_DJ" && self.settings.beat_sync {
+            delay.min(33)
+        } else {
+            delay
         }
     }
     unsafe fn run_loop(
@@ -221,25 +282,11 @@ impl Pet {
             self.screen(true);
         }
         loop {
-            // A failed draw is retried on the next timer, because display changes
-            // and locked sessions can reject updates for a while.
-            if !self.hidden && renderer.draw(self).is_err() {
-                renderer.invalidate();
-            }
+            self.present(renderer);
             if self.dirty {
                 self.save();
             }
-            let delay = if self.hidden {
-                400
-            } else {
-                let delay = self.schedule().clamp(1, 350);
-                if self.action == "MUSIC_DJ" && self.settings.beat_sync {
-                    delay.min(33)
-                } else {
-                    delay
-                }
-            };
-            SetTimer(h, 1, delay, None);
+            SetTimer(h, 1, self.delay(), None);
             loop {
                 let status = GetMessageW(&mut msg, null_mut(), 0, 0);
                 if status <= 0 {
@@ -256,13 +303,7 @@ impl Pet {
                     if !self.audit {
                         self.screen(false);
                     }
-                    if !self.hidden {
-                        if !self.audit {
-                            self.read_signals();
-                        }
-                        self.update_audio();
-                        self.tick();
-                    }
+                    self.step();
                     if self.audit && self.audit_tick()? {
                         return Ok(());
                     }
@@ -322,14 +363,10 @@ impl Pet {
                             if !self.pressed
                                 && (m == WM_RBUTTONUP || msg.lParam as u32 == WM_RBUTTONUP) =>
                         {
-                            self.menu_open = true;
-                            self.click_due = 0;
-                            self.menu(start);
+                            menu::open(&raw mut *self, &raw mut *renderer, start);
                             if self.quit || CLOSING.load(Ordering::Relaxed) {
                                 return Ok(());
                             }
-                            self.menu_open = false;
-                            self.menu_closed();
                             self.keyboard(self.settings.typing && !self.hidden);
                             self.screen(true);
                             renderer.invalidate();
@@ -340,9 +377,7 @@ impl Pet {
                         m,
                         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | TRAY | LOST
                     ) {
-                        if !self.hidden && renderer.draw(self).is_err() {
-                            renderer.invalidate();
-                        }
+                        self.present(renderer);
                         if self.dirty {
                             self.save();
                         }
@@ -391,6 +426,9 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
         p.settings.gravity = false
     }
     let mut renderer = render::Renderer::new()?;
+    // The saved position is the top left corner on its monitor, whose scaling
+    // decides his size.
+    p.dpi = p.display_factor(p.settings.x.unwrap_or(0), p.settings.y.unwrap_or(0));
     let h = CreateWindowExW(
         // MA_NOACTIVATE alone still strips focus from the current app on a click.
         WS_EX_TOOLWINDOW
@@ -398,7 +436,7 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
             | WS_EX_NOACTIVATE
             | if p.settings.top { WS_EX_TOPMOST } else { 0 },
         class,
-        w!("Kimmix Desktop Pet (Rust)"),
+        w!("Kimmix Desktop Pet"),
         WS_POPUP,
         0,
         0,
@@ -443,8 +481,8 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
     result.map(|_| p.restart)
 }
 pub unsafe fn run(args: &[String]) -> Result<bool, String> {
-    if let Some(index) = args.iter().position(|a| a == "--signal") {
-        return signal::send(args.get(index + 1).map(String::as_str)).map(|_| false);
+    if args.iter().any(|a| a == "--signal") {
+        return signal::send(args, std::io::stdin().lock()).map(|_| false);
     }
     let suffix = if args.iter().any(|a| a == "--test") {
         "Test"

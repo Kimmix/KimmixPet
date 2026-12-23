@@ -13,7 +13,7 @@ function Invoke-IsolatedPet([switch] $CheckDuplicate) {
     try {
         Start-Sleep -Milliseconds 1200
         $pet.Refresh()
-        if ($pet.HasExited -or !$pet.MainWindowHandle) { throw 'Could not start the isolated pet. Check for a running Rust pet.' }
+        if ($pet.HasExited -or !$pet.MainWindowHandle) { throw 'Could not start the isolated pet. Check for a running Kimmix.' }
         if ($CheckDuplicate) {
             $duplicate = Start-IsolatedPet
             if (!$duplicate.WaitForExit(3000) -or $duplicate.ExitCode -ne 0) { throw 'Single-instance guard failed' }

@@ -48,7 +48,7 @@ Example coding brief for a hypothetical blink feature
 ## Rust app changes and verification
 
 - Use PowerShell from the repository root so Cargo reads `.cargo/config.toml`. Use stable Rust for Windows x64 MSVC, Visual C++ build tools and a Windows SDK. Keep generated files in `target/` and `dist/` out of source edits.
-- Start in `src/main.rs` for shared state and settings, `behavior.rs` for playback and interactions, `physics.rs` for movement and perching, `native.rs` for Windows events and fullscreen handling, `menu.rs` for commands, `signal.rs` for `--signal` reactions, and `render.rs` for sprite drawing. Audio lives in `src/audio.rs` and `src/audio/`. See `src/check.rs` and the feature modules for checks.
+- Start in `src/main.rs` for shared state and settings, `behavior.rs` for playback and interactions, `physics.rs` for movement and perching, `native.rs` for Windows events and fullscreen handling, `menu.rs` for commands, `signal.rs` for `--signal` reactions, `startup.rs` for Start with Windows, and `render.rs` for sprite drawing. Audio lives in `src/audio.rs` and `src/audio/`. See `src/check.rs` and the feature modules for checks.
 - Preserve manual poses, Automatic mode and the user's preferences. The app saves preferences to `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Keep keyboard detection limited to activity notifications. Analyze audio locally in memory. Never log typed keys or save captured audio.
 - For code or embedded asset changes, run these checks before packaging. For documentation-only edits, verify affected paths and commands without rebuilding.
 
@@ -68,5 +68,5 @@ if ($test.ExitCode -ne 0) { throw "Self-test failed with exit code $($test.ExitC
 ```
 
 - Test affected interactions in the app. For landing changes, run the hard, soft and seated `--test --test-drop` scenarios in the README. For audio integration use `--test --test-endpoint`. For performance work run `--audit` in a fresh directory. Use `benchmarks/Run.ps1` for three consecutive runs.
-- When delivering a release, quit the running Rust pet cleanly before replacing its executable. Run `.\Release.ps1` to test, build, run the native self-test and package `dist/Kimmix Desktop Pet.exe`. Use `.\Smoke.ps1` with PowerShell 7.4 or later for isolated startup and settings checks while the Rust pet is closed.
+- When delivering a release, quit the running pet cleanly before replacing its executable. Run `.\Release.ps1` to test, build, run the native self-test and package `dist/Kimmix Desktop Pet.exe`. Use `.\Smoke.ps1` with PowerShell 7.4 or later for isolated startup and settings checks while the pet is closed.
 - Report changed files, checks passed, untested behavior and whether the packaged executable was updated.
