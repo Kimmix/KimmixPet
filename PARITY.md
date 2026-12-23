@@ -7,7 +7,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 - [x] Embed the existing sprite sheet, frame metadata and icon. Display the transparent 80 × 68 sprite with nearest-neighbor scaling in a borderless window without a taskbar button or activation on initial show.
 - [ ] Provide the pet and notification-area menus, check marks and animation previews. Support Automatic, Always on top, Bring home, Restart Kimmix and Quit Kimmix. Tray left-click brings the pet home on the pointer’s monitor.
 - [x] Support 1×, 1.25×, 1.5×, 1.75× and whole steps from 2× through 6×, with a 3× default. Preserve the horizontal center and bottom when resizing on the desktop, and the seat anchor when resizing on a ledge. Clamp placement to the monitor work area.
-- [x] Preserve preferences and desktop position across launches, including when quitting or restarting from a perch. Read existing settings from `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Handle absent or invalid settings with defaults. Manual poses and attached windows are session state. Restart releases the single-instance guard and relaunches in Automatic mode. Leave Windows startup registration untouched.
+- [x] Preserve preferences and desktop position across launches, including when quitting or restarting from a perch. Read existing settings from `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Handle absent settings with defaults, replace only invalid values and keep a copy of an unreadable file. Manual poses and attached windows are session state. Restart releases the single-instance guard and relaunches in Automatic mode. Leave Windows startup registration untouched.
 
 ## Playback and interaction
 
@@ -17,16 +17,19 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 - [ ] Preserve action priorities and transitions. Active clicks and held poses take precedence over music. Music takes precedence over rest, typing and roaming. Automatic rest begins after 60 seconds without input and uses the blanket from 10 pm to 6 am local time. Manual Walk remains available with Roam disabled.
 - [x] Detect typing from raw keyboard notifications alone. Require ten events spanning at least 250 ms, reset the burst after a gap of at least 850 ms and leave laptop mode after three seconds without activity. Suppress typing briefly after click reactions. Unregister on opt-out and fullscreen hide. Keep key payloads unread.
 
+- [x] React to `--signal` with working, waiting, done, failed and clear. Signals outrank music, rest, typing and roaming and yield to held poses, pickup and flight. Sustained signals expire after ten minutes. A click acknowledges waiting. Allow opting out.
+- [ ] Leave keyboard focus with the current app when Kimmix is clicked or dragged, and return it after his menu closes. Close on request while the menu is open.
+
 ## Gravity, perching and fullscreen
 
 - [x] Default to Normal gravity. Preserve Moon, Light, Normal and Heavy plus separate gravity, throwing, bounce, window landing, hard-landing and targeted jump settings. Match paused releases, flick throws, monitor work-area boundaries, panic falls, bounces, soft landings, hard flops and recovery. Allow free placement with gravity off.
 - [x] Offer manual perching from the window list and snap near an exposed eligible title bar on release. Follow moving and resizing windows, play seated variants as appropriate and return to the previous desktop position on request. Closing, minimizing, maximizing or leaving too little clearance causes a fall with gravity on and desktop restoration with gravity off. Falling from sleep plays the sleepy tumble and startled wake-up.
 - [x] Walk exposed ledges, hesitate and hop off. In Automatic mode with Roam, gravity, window landings and targeted jumps enabled, aim for nearby ledges above or below on the same monitor and occasionally jump from the floor. Land gently on a planned target. Fall normally if it disappears. Keep untargeted edge hops available when targeted jumps are off.
-- [x] Hide only for detected fullscreen on the pet’s monitor, including when focus is on another monitor. Keep the pet visible over normal maximized windows and while the pet has focus. Debounce normal hide checks and protect pickup, flight, landing, recovery and the first loop. Pause animation, keyboard and audio work while hidden, and resume when fullscreen ends or the option is disabled.
+- [x] Hide only for detected fullscreen on the pet’s monitor, including when focus is on another monitor. Ignore click-through overlays here and when choosing ledges. Keep the pet visible over normal maximized windows and while the pet has focus. Debounce normal hide checks and protect pickup, flight, landing, recovery and the first loop. Pause animation, keyboard and audio work while hidden, and resume when fullscreen ends or the option is disabled.
 
 ## Music and audio
 
-- [ ] Poll Windows media sessions once per second for playing music or unspecified media. Skip video sessions and recover from disappearing players. Preserve DJ, Chill and Dance, Off, manual previews and the saved automatic choice.
+- [ ] Poll Windows media sessions once per second for playing music or unspecified media. Skip video sessions, recover from disappearing players and keep detecting others when one fails. Preserve DJ, Chill and Dance, Off, manual previews and the saved automatic choice.
 - [ ] Sync DJ scratch to the default multimedia output’s WASAPI loopback while enabled, including during a manual DJ pose. Show fresh BPM and return to original timing during silence or loss of a reliable beat. Preserve original timing for the other music poses. Keep samples local and in memory, with no microphone access, saved audio or transmission.
 - [ ] Show the DJ deck output peak independently of beat sync. Match the cyan-to-pink fill, short peak hold and stepped decay. Restore the original deck lights when disabled. Recover from audio endpoint changes and release audio resources when the feature becomes inactive.
 

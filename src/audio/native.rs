@@ -3,6 +3,7 @@ use std::ptr::null_mut;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread;
 use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as SessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
 };
@@ -61,20 +62,42 @@ fn check_playing(manager: &mut Option<SessionManager>) -> Result<bool> {
         *manager = Some(SessionManager::RequestAsync()?.join()?);
     }
     let sessions = manager.as_ref().unwrap().GetSessions()?;
-    for index in 0..sessions.Size()? {
-        let info = sessions.GetAt(index)?.GetPlaybackInfo()?;
-        if info.PlaybackStatus()? != PlaybackStatus::Playing {
-            continue;
-        }
-        match info.PlaybackType() {
-            Ok(kind) if kind.Value()? == MediaPlaybackType::Music => return Ok(true),
-            // The projection maps a successful null IReference to an empty error.
-            Err(error) if error.code() == S_OK => return Ok(true),
-            Err(error) => return Err(error),
-            Ok(_) => {}
+    any_playing((0..sessions.Size()?).map(|index| plays_music(&sessions.GetAt(index)?)))
+}
+
+fn plays_music(session: &Session) -> Result<bool> {
+    let info = session.GetPlaybackInfo()?;
+    if info.PlaybackStatus()? != PlaybackStatus::Playing {
+        return Ok(false);
+    }
+    match info.PlaybackType() {
+        Ok(kind) => Ok(kind.Value()? == MediaPlaybackType::Music),
+        // The projection maps a successful null IReference to an empty error.
+        Err(error) if error.code() == S_OK => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// One failing player must not hide another. Report its error only when nothing plays,
+/// so the caller still reconnects.
+fn any_playing(sessions: impl Iterator<Item = Result<bool>>) -> Result<bool> {
+    let mut result = Ok(false);
+    for session in sessions {
+        match session {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => result = Err(error),
         }
     }
-    Ok(false)
+    result
+}
+
+#[test]
+fn failing_player_does_not_hide_another() {
+    let failed = || Err(E_FAIL.into());
+    assert!(any_playing([failed(), Ok(false), Ok(true)].into_iter()).unwrap());
+    assert!(any_playing([failed(), Ok(false)].into_iter()).is_err());
+    assert!(!any_playing([Ok(false)].into_iter()).unwrap());
 }
 
 #[derive(Default)]

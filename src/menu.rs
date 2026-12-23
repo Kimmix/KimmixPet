@@ -56,7 +56,7 @@ impl Pet {
         self.flying = false;
         self.detach(false);
         let pt = cursor();
-        let r = monitor(pt.x, pt.y).rcWork;
+        let r = monitor(pt.x, pt.y).map_or(self.bounds, |m| m.rcWork);
         self.x = (r.right - self.w() - 35) as _;
         self.y = (r.bottom - self.h()) as _;
         self.place();
@@ -138,6 +138,7 @@ impl Pet {
             ("Rest after 1 minute", s.sleep),
             ("Hide during fullscreen", s.hide_fullscreen),
             ("Always on top", s.top),
+            ("React to signals", s.signals),
         ]
         .into_iter()
         .enumerate()
@@ -149,6 +150,7 @@ impl Pet {
         item(root, 61, "Restart Kimmix", false);
         item(root, 62, "Quit Kimmix", false);
         let pt = cursor();
+        let previous = GetForegroundWindow();
         SetForegroundWindow(self.hwnd);
         let id = TrackPopupMenu(
             root,
@@ -160,6 +162,10 @@ impl Pet {
             null_mut(),
         ) as usize;
         DestroyMenu(root);
+        // Give the keyboard back unless the user already moved to another window.
+        if !previous.is_null() && GetForegroundWindow() == self.hwnd {
+            SetForegroundWindow(previous);
+        }
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         self.now = start.elapsed().as_millis() as i64;
         self.select(id, &windows);
@@ -167,7 +173,10 @@ impl Pet {
     unsafe fn select(&mut self, id: usize, windows: &[(HWND, String)]) {
         let s = &mut self.settings;
         match id {
-            1 => self.react("IDLE"),
+            1 => {
+                self.active_signal = None;
+                self.react("IDLE")
+            }
             2 => self.detach(true),
             10 => self.toggle_gravity(),
             11 => {
@@ -206,6 +215,10 @@ impl Pet {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
+            }
+            55 => {
+                s.signals = !s.signals;
+                self.active_signal = None;
             }
             60 => self.home(),
             61 | 62 => {
@@ -266,7 +279,7 @@ fn commands() {
         p.select(30, &[])
     };
     assert!(!p.locked && p.settings.music == "Off");
-    for id in [10, 11, 12, 13, 14, 15, 38, 39, 50, 51, 52, 53] {
+    for id in [10, 11, 12, 13, 14, 15, 38, 39, 50, 51, 52, 53, 55] {
         let initial = serde_json::to_value(&p.settings).unwrap();
         unsafe { p.select(id, &[]) };
         assert_ne!(serde_json::to_value(&p.settings).unwrap(), initial);

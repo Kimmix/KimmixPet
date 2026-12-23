@@ -14,7 +14,42 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 - **Laptop while typing** counts keyboard device notifications without retrieving key values. **Rest after 1 minute** uses the blanket between 10 pm and 6 am. **Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
 - **When music plays** follows Windows media sessions. Select Off or one of three responses. While DJ scratch is active, beat sync analyzes the default multimedia output via WASAPI loopback, including other apps. The level meter works independently. No microphone input, saved audio or network transmission. Some players omit media metadata and irregular rhythms can produce half-time or double-time estimates.
 
-The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Restarting returns Kimmix to Automatic mode. Diagnostics and benchmarks leave preferences unchanged.
+The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An invalid value falls back to its default and the rest are kept. An unreadable file is copied to `settings.invalid.json`. Restarting returns Kimmix to Automatic mode. Diagnostics and benchmarks leave preferences unchanged.
+
+## Signals from other programs
+
+Scripts, build tools and coding agents can tell the running pet what they are doing.
+
+```powershell
+& '.\dist\Kimmix Desktop Pet.exe' --signal done
+```
+
+| Signal | Reaction | Ends |
+| --- | --- | --- |
+| `working` | Laptop | On the next signal, or after 10 minutes |
+| `waiting` | Curious ears, repeating | When you click Kimmix, on the next signal, or after 10 minutes |
+| `done` | Equalizer dance | After about 5 seconds |
+| `failed` | Visor reboot | After about 5 seconds |
+| `clear` | Back to normal | |
+
+The latest signal wins, including between several senders. Signals take priority over music, typing, rest and roaming, but not over held poses, dragging or falling. During a fullscreen app the latest signal waits until Kimmix is visible again. **React to signals** in the menu turns the feature off, and **Automatic** clears the current signal.
+
+The command does nothing and still exits with 0 when Kimmix is not running. An unknown name exits with 1. It uses a window message on the same desktop, with no network access.
+
+To connect Claude Code, merge these [hooks](https://code.claude.com/docs/en/hooks) into `~/.claude/settings.json` with the full path to your copy of the app. `PostToolUse` brings the laptop back after you approve a request.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "working"], "async": true }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "working"], "async": true }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "waiting"], "async": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "done"], "async": true }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "failed"], "async": true }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "clear"] }] }]
+  }
+}
+```
 
 ## Development
 

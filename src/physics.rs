@@ -6,12 +6,10 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
-use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 #[derive(Default)]
@@ -84,7 +82,9 @@ fn list_windows(pet: HWND, min_width: i32, maximized: bool) -> Vec<WindowEntry> 
         let mut title = [0; 256];
         let mut class = [0; 128];
         let (title_length, class_length) = unsafe {
-            if GetWindowLongW(id, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 {
+            // Click-through overlays neither support Kimmix nor cover a ledge.
+            if GetWindowLongW(id, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT) != 0
+            {
                 return 1;
             }
             (
@@ -118,12 +118,7 @@ fn list_windows(pet: HWND, min_width: i32, maximized: bool) -> Vec<WindowEntry> 
 }
 
 fn work_area(x: i32, y: i32) -> Option<RECT> {
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
-    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then_some(info.rcWork)
+    monitor(x, y).map(|m| m.rcWork)
 }
 
 fn process_id(id: HWND) -> u32 {
@@ -843,7 +838,7 @@ impl Pet {
         self.now += 130;
         require(self.release_speed(80, 40) == (0.0, 0.0), "paused release")?;
 
-        let work = monitor(0, 0).rcWork;
+        let work = work_area(0, 0).ok_or("Monitor information")?;
         for level in ["Moon", "Light", "Normal", "Heavy"] {
             self.settings.gravity_level = level.into();
             self.x = f64::from(work.right - self.w() - 1);
@@ -894,7 +889,7 @@ impl Pet {
     }
 
     fn check_platforms(&mut self) -> Result<(), String> {
-        let work = monitor(0, 0).rcWork;
+        let work = work_area(0, 0).ok_or("Monitor information")?;
         let left = work.left + 100;
         let top = work.top + self.h() + 120;
         let upper = PhysicsProbe::new(left, top, 410, 140)?;

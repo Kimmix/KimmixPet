@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::{
     Win32::{
@@ -13,6 +14,9 @@ use windows_sys::{
     },
     w,
 };
+
+// A menu runs its own message loop that would swallow a posted EXIT.
+static CLOSING: AtomicBool = AtomicBool::new(false);
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -31,9 +35,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_CLOSE => {
+            CLOSING.store(true, Ordering::Relaxed);
+            EndMenu();
             PostMessageW(h, EXIT, 0, 0);
             0
         }
+        signal::MESSAGE => {
+            signal::receive(w);
+            0
+        }
+        // Clicks and drags leave the keyboard with the app the user is typing in.
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as _,
         WM_CAPTURECHANGED => {
             PostMessageW(h, LOST, 0, 0);
             0
@@ -71,7 +83,12 @@ struct Scan {
 unsafe extern "system" fn visit(h: HWND, param: isize) -> i32 {
     let scan = &mut *(param as *mut Scan);
     let s = scan.screen;
-    if h == scan.pet || IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
+    // Click-through overlays can span the screen without being a fullscreen app.
+    if h == scan.pet
+        || IsWindowVisible(h) == 0
+        || IsIconic(h) != 0
+        || GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0
+    {
         return 1;
     }
     let mut c = RECT::default();
@@ -141,8 +158,11 @@ impl Pet {
             self.pending = false;
             return;
         }
+        let Some(m) = monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2) else {
+            return;
+        };
         let mut scan = Scan {
-            screen: monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2).rcMonitor,
+            screen: m.rcMonitor,
             pet: self.hwnd,
             found: false,
         };
@@ -186,8 +206,10 @@ impl Pet {
             self.screen(true);
         }
         loop {
-            if !self.hidden {
-                renderer.draw(self)?
+            // A failed draw is retried on the next timer, because display changes
+            // and locked sessions can reject updates for a while.
+            if !self.hidden && renderer.draw(self).is_err() {
+                renderer.invalidate();
             }
             if self.dirty {
                 self.save();
@@ -220,6 +242,9 @@ impl Pet {
                         self.screen(false);
                     }
                     if !self.hidden {
+                        if !self.audit {
+                            self.read_signals();
+                        }
                         self.update_audio();
                         self.tick();
                     }
@@ -285,7 +310,7 @@ impl Pet {
                             self.menu_open = true;
                             self.click_due = 0;
                             self.menu(start);
-                            if self.quit {
+                            if self.quit || CLOSING.load(Ordering::Relaxed) {
                                 return Ok(());
                             }
                             self.menu_open = false;
@@ -300,8 +325,8 @@ impl Pet {
                         m,
                         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | TRAY | LOST
                     ) {
-                        if !self.hidden {
-                            renderer.draw(self)?
+                        if !self.hidden && renderer.draw(self).is_err() {
+                            renderer.invalidate();
                         }
                         if self.dirty {
                             self.save();
@@ -323,7 +348,7 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
     let test = has("--test");
     let audit = has("--audit");
     let instance = GetModuleHandleW(null_mut());
-    let class = w!("KimmixPetRustWindow");
+    let class = signal::WINDOW_CLASS;
     let wc = WNDCLASSW {
         lpfnWndProc: Some(proc),
         hInstance: instance,
@@ -352,7 +377,11 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
     }
     let mut renderer = render::Renderer::new()?;
     let h = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_LAYERED | if p.settings.top { WS_EX_TOPMOST } else { 0 },
+        // MA_NOACTIVATE alone still strips focus from the current app on a click.
+        WS_EX_TOOLWINDOW
+            | WS_EX_LAYERED
+            | WS_EX_NOACTIVATE
+            | if p.settings.top { WS_EX_TOPMOST } else { 0 },
         class,
         w!("Kimmix Desktop Pet (Rust)"),
         WS_POPUP,
@@ -399,6 +428,9 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
     result.map(|_| p.restart)
 }
 pub unsafe fn run(args: &[String]) -> Result<bool, String> {
+    if let Some(index) = args.iter().position(|a| a == "--signal") {
+        return signal::send(args.get(index + 1).map(String::as_str)).map(|_| false);
+    }
     let suffix = if args.iter().any(|a| a == "--test") {
         "Test"
     } else if args.iter().any(|a| a == "--audit") {

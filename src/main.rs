@@ -15,6 +15,7 @@ mod menu;
 mod native;
 mod physics;
 mod render;
+mod signal;
 use behavior::Behavior;
 use physics::Physics;
 
@@ -39,6 +40,7 @@ struct Settings {
     hard_landing: bool,
     gravity_level: String,
     window_jumps: bool,
+    signals: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -61,6 +63,7 @@ impl Default for Settings {
             hard_landing: true,
             gravity_level: "Normal".into(),
             window_jumps: true,
+            signals: true,
         }
     }
 }
@@ -71,15 +74,38 @@ fn settings_path() -> PathBuf {
 }
 impl Settings {
     fn load() -> Self {
-        let mut s: Self = fs::read(settings_path())
-            .ok()
-            .and_then(|v| serde_json::from_slice(&v).ok())
-            .unwrap_or_default();
+        let path = settings_path();
+        let mut s = match fs::read(&path) {
+            Ok(bytes) => Self::parse(&bytes).unwrap_or_else(|| {
+                // Keep an unreadable file recoverable before the next save replaces it.
+                let _ = fs::copy(&path, path.with_extension("invalid.json"));
+                Self::default()
+            }),
+            Err(_) => Self::default(),
+        };
         s.size = s.size.clamp(1., 6.);
         if s.music != "Off" && !behavior::is_music(&s.music) {
             s.music = "Off".into();
         }
         s
+    }
+    /// Falls back to the default for each invalid value and keeps the rest.
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let saved: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(bytes).ok()?;
+        let mut settings = Self::default();
+        let mut valid = serde_json::Map::new();
+        for (key, value) in saved {
+            valid.insert(key.clone(), value);
+            match serde_json::from_value(valid.clone().into()) {
+                Ok(parsed) => settings = parsed,
+                Err(_) => {
+                    valid.remove(&key);
+                }
+            }
+        }
+        Some(settings)
     }
 }
 #[derive(Default)]
@@ -133,6 +159,7 @@ struct Pet {
     restart: bool,
     quit: bool,
     audio: audio::Audio,
+    active_signal: Option<signal::Active>,
 }
 #[derive(Deserialize)]
 struct Tag<'a> {
@@ -166,21 +193,19 @@ struct Sheet<'a> {
 fn sheet() -> Sheet<'static> {
     serde_json::from_str(include_str!("../assets/frames.json")).unwrap()
 }
-fn monitor(x: i32, y: i32) -> MONITORINFO {
-    unsafe {
-        let mut m = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as _,
-            ..Default::default()
-        };
-        assert_ne!(
-            GetMonitorInfoW(
-                MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
-                &mut m
-            ),
-            0
-        );
-        m
-    }
+/// Returns None while Windows is between display layouts, such as during docking.
+fn monitor(x: i32, y: i32) -> Option<MONITORINFO> {
+    let mut m = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as _,
+        ..Default::default()
+    };
+    let found = unsafe {
+        GetMonitorInfoW(
+            MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
+            &mut m,
+        )
+    };
+    (found != 0).then_some(m)
 }
 impl Pet {
     fn new() -> Self {
@@ -190,7 +215,7 @@ impl Pet {
             facing: 1,
             action: "IDLE",
             return_pose: "IDLE",
-            bounds: monitor(0, 0).rcWork,
+            bounds: monitor(0, 0).map(|m| m.rcWork).unwrap_or_default(),
             seed: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -219,9 +244,12 @@ impl Pet {
         self.scaled(68)
     }
     fn place(&mut self) {
-        let r = monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2).rcWork;
-        self.bounds = r;
         self.refresh_bounds = self.now + 2000;
+        let Some(m) = monitor(self.x as i32 + self.w() / 2, self.y as i32 + self.h() / 2) else {
+            return;
+        };
+        let r = m.rcWork;
+        self.bounds = r;
         self.x = self
             .x
             .clamp(r.left as _, (r.right - self.w()).max(r.left) as _);
@@ -242,8 +270,11 @@ impl Pet {
         self.settings.x = Some(x as _);
         self.settings.y = Some(y as _);
         let path = settings_path();
+        let staged = path.with_extension("json.tmp");
+        // Replace the file in one step so an interrupted save cannot truncate it.
         if fs::create_dir_all(path.parent().unwrap())
-            .and_then(|_| fs::write(path, serde_json::to_vec(&self.settings)?))
+            .and_then(|_| fs::write(&staged, serde_json::to_vec(&self.settings)?))
+            .and_then(|_| fs::rename(&staged, &path))
             .is_err()
         {
             unsafe {

@@ -103,6 +103,7 @@ impl Pet {
                 self.show_frame(first);
             }
             "LAPTOP" => self.show_frame(last - 3),
+            "CURIOUS" | "REBOOT" if self.signal_loops() => self.show_frame(first),
             "BOX" | "LURK" | "SIT" | "SIT_D" => self.next = self.now + 350,
             _ => self.play("IDLE", 0, 0),
         }
@@ -230,6 +231,18 @@ impl Pet {
             self.play(action, 0, 0);
         }
 
+        let interruptible = matches!(
+            self.action,
+            "IDLE" | "PERCH" | "WALK" | "BOX" | "LAPTOP" | "SIT" | "LURK"
+        ) || is_music(self.action)
+            || IDLE_ACTIONS.contains(&self.action);
+        if interruptible && let Some(action) = self.signal_action() {
+            if self.action != action {
+                self.play(action, 0, 0);
+            }
+            return false;
+        }
+
         let music = if self.music_playing {
             MUSIC_ACTIONS
                 .iter()
@@ -241,12 +254,7 @@ impl Pet {
         if is_music(self.action) && music.is_none() {
             self.play("IDLE", 0, 0);
         }
-        if !matches!(
-            self.action,
-            "IDLE" | "PERCH" | "WALK" | "BOX" | "LAPTOP" | "SIT" | "LURK"
-        ) && !is_music(self.action)
-            && !IDLE_ACTIONS.contains(&self.action)
-        {
+        if !interruptible {
             return false;
         }
 
@@ -459,6 +467,7 @@ impl Pet {
             self.y = self.behavior.origin.1 + dy;
             self.end_pickup(x, y);
         } else if !self.flying {
+            self.acknowledge_signal();
             if self.behavior.second_click {
                 self.react("SIT_D");
             } else {

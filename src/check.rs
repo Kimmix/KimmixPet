@@ -27,7 +27,7 @@ impl Pet {
         self.check_behavior()?;
         audio::check_audio()?;
         self.check_physics()?;
-        let r = monitor(0, 0).rcMonitor;
+        let r = monitor(0, 0).ok_or("Monitor information")?.rcMonitor;
         let probe = PhysicsProbe::new(r.left, r.top, r.right - r.left, r.bottom - r.top)?;
         self.protect_landing();
         self.play("SIT_D", 1600, 3);
@@ -210,4 +210,18 @@ fn settings_use_defaults_for_missing_fields() {
         serde_json::from_str(r#"{"Size":1.25,"DjMeter":false,"WindowJumps":false}"#).unwrap();
     assert_eq!(s.size, 1.25);
     assert!(!s.dj_meter && !s.window_jumps && s.gravity);
+}
+#[test]
+fn settings_keep_valid_fields_beside_invalid_ones() {
+    let s = Settings::parse(
+        br#"{"Typing":"no","Size":1.25,"X":99999999999,"Y":-40,"Future":[1],"Roam":false}"#,
+    )
+    .unwrap();
+    assert!(s.typing && !s.roam && s.x.is_none());
+    assert_eq!((s.size, s.y), (1.25, Some(-40)));
+    assert_eq!(
+        Settings::parse(b"\xef\xbb\xbf{\"Size\":2}").unwrap().size,
+        2.
+    );
+    assert!(Settings::parse(b"{\"Size\":2").is_none() && Settings::parse(b"").is_none());
 }
