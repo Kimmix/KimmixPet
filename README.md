@@ -32,15 +32,19 @@ foreach ($options in '--test','--test --test-restart','--test --test-endpoint','
 }
 ```
 
-The embedded files in `assets/` are byte copies of the C# exports. After changing the master in the parent workspace, run the original export and copy the three files together.
+## Sprite export
+
+The repository includes the exported artwork in `assets/`. Regular builds and tests use these files directly. After editing `..\Kimmix-Complete.aseprite`, run the following from the Rust project directory.
 
 ```powershell
-& ..\KimmixPet\Export.ps1
-Copy-Item ..\KimmixPet\sheet.png, ..\KimmixPet\frames.json, ..\KimmixPet\pet.ico -Destination assets
+.\Export.ps1
+git diff --stat -- assets
 ```
 
-Review tag counts, transitions and tests after any animation change. See [feature coverage](PARITY.md) and [performance results](benchmarks/README.md).
+The exporter uses Steam Aseprite by default. Pass `-Master` and `-Aseprite` to override the source and executable paths. It stages the ten-column sheet, frame metadata and icon before updating `assets/sheet.png`, `assets/frames.json` and `assets/pet.ico`. Review tag counts, transitions and tests after any animation change. Rebuild to embed changed assets. See [feature coverage](PARITY.md) and [performance results](benchmarks/README.md).
 
 ## Reproduce the comparison
+
+Only this optional comparison requires the sibling C# project and .NET SDK.
 
 Build the C# project with `dotnet build ..\KimmixPet\KimmixPet.csproj -c Release` and run `.\Release.ps1`. Then run `.\benchmarks\Compare.ps1`. Allow about six minutes. It starts three alternating pairs with a separate output directory per run under `benchmarks/` and generates summary.csv. The built-in `--audit` uses the original 60-second fixed sequence at 2×. Run it in an empty directory, since it writes timings.csv and samples.csv. Frame assignment times describe application behavior and exclude compositor presentation latency.
