@@ -810,7 +810,7 @@ impl Pet {
             self.physics_enabled()
                 && self.settings.platforms
                 && self.settings.gravity_level == "Normal",
-            "settings migration",
+            "physics settings defaults",
         )?;
         self.settings.platforms = false;
         self.settings.sleep = false;

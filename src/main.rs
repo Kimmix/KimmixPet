@@ -64,22 +64,17 @@ impl Default for Settings {
         }
     }
 }
-fn config(name: &str) -> PathBuf {
+fn settings_path() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-        .join(name)
+        .join("KimmixPet-Rust")
         .join("settings.json")
 }
 impl Settings {
     fn load() -> Self {
-        let path = config("KimmixPet-Rust");
-        let mut s: Self = fs::read(if path.exists() {
-            path
-        } else {
-            config("KimmixPet")
-        })
-        .ok()
-        .and_then(|v| serde_json::from_slice(&v).ok())
-        .unwrap_or_default();
+        let mut s: Self = fs::read(settings_path())
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
         s.size = s.size.clamp(1., 6.);
         if s.music != "Off" && !behavior::is_music(&s.music) {
             s.music = "Off".into();
@@ -246,7 +241,7 @@ impl Pet {
         };
         self.settings.x = Some(x as _);
         self.settings.y = Some(y as _);
-        let path = config("KimmixPet-Rust");
+        let path = settings_path();
         if fs::create_dir_all(path.parent().unwrap())
             .and_then(|_| fs::write(path, serde_json::to_vec(&self.settings)?))
             .is_err()

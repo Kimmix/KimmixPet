@@ -1,13 +1,13 @@
-# Kimmix Desktop Pet Rust parity checklist
+# Kimmix Desktop Pet feature checklist
 
-The sibling [C# app](../KimmixPet/README.md) is the reference. The owner confirmed the Rust release worked in hands-on testing. Checked rows have automated coverage for the core behavior. Unchecked rows still rely on manual verification. See the [benchmark notes](benchmarks/README.md) for measurement limits.
+Checked rows have automated coverage for the core behavior. Unchecked rows still rely on manual verification. See the [benchmark notes](benchmarks/README.md) for measurement limits.
 
 ## Window, preferences and controls
 
 - [x] Embed the existing sprite sheet, frame metadata and icon. Display the transparent 80 × 68 sprite with nearest-neighbor scaling in a borderless window without a taskbar button or activation on initial show.
-- [ ] Provide the same pet and notification-area menus, check marks and animation previews. Support Automatic, Always on top, Bring home, Restart Kimmix and Quit Kimmix. Tray left-click brings the pet home on the pointer’s monitor.
+- [ ] Provide the pet and notification-area menus, check marks and animation previews. Support Automatic, Always on top, Bring home, Restart Kimmix and Quit Kimmix. Tray left-click brings the pet home on the pointer’s monitor.
 - [x] Support 1×, 1.25×, 1.5×, 1.75× and whole steps from 2× through 6×, with a 3× default. Preserve the horizontal center and bottom when resizing on the desktop, and the seat anchor when resizing on a ledge. Clamp placement to the monitor work area.
-- [x] Preserve preferences and desktop position across launches, including when quitting or restarting from a perch. Read existing settings from `%LOCALAPPDATA%\KimmixPet\settings.json`. Handle absent or invalid settings with defaults. Manual poses and attached windows are session state. Restart releases the single-instance guard and relaunches in Automatic mode. Leave Windows startup registration untouched.
+- [x] Preserve preferences and desktop position across launches, including when quitting or restarting from a perch. Read existing settings from `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Handle absent or invalid settings with defaults. Manual poses and attached windows are session state. Restart releases the single-instance guard and relaunches in Automatic mode. Leave Windows startup registration untouched.
 
 ## Playback and interaction
 
@@ -36,4 +36,4 @@ The sibling [C# app](../KimmixPet/README.md) is the reference. The owner confirm
 - [x] Match the physics checks for each monitor’s floor, throw opt-out, all gravity strengths, wall reflection, panic, soft and hard impacts, covered edges, ledge hops, targeted jumps in both directions, target loss and falling from a sleeping perch to a lower platform and waking on impact.
 - [ ] Match the synthetic audio checks for 72, 90, 120, 128, 150 and 180 BPM, phase and frame alignment, silence fallback, meter colors and peak decay. Also exercise actual media sessions, audio playback and endpoint changes.
 - [x] Run visible `--test --test-drop` for a hard floor drop, with `--soft` for a soft floor drop and with `--seat` for a window landing. Check visibility and sprite color through the first loop, then confirm the expected idle or seated pose. Diagnostics leave settings untouched and save no screen images.
-- [x] Match the 60-second `--audit` sequence and CSV fields in [`Audit.cs`](../KimmixPet/Audit.cs). Compare frame timing and movement alongside cumulative CPU time, working set, private bytes and handles under the same conditions. Keep audit output separate for each run and leave user settings untouched.
+- [x] Run the 60-second `--audit` sequence. Measure frame timing and movement alongside cumulative CPU time, working set, private bytes and handles under the same conditions. Keep audit output separate for each run and leave user settings untouched.

@@ -3,10 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path "$PSScriptRoot/dist/Kimmix Desktop Pet Rust.exe").Path
 $root = Join-Path $PSScriptRoot ("target/smoke-" + [guid]::NewGuid())
-$source = New-Item -ItemType Directory (Join-Path $root KimmixPet)
-$settings = Join-Path $source.FullName settings.json
-'{"Size":1.25,"Roam":false,"Typing":false,"Music":"MUSIC_PLAYER","Gravity":false,"HideFullscreen":false,"X":230,"Y":180}' | Set-Content $settings
-$hash = (Get-FileHash $settings).Hash
+$settings = Join-Path $root KimmixPet-Rust/settings.json
 $envOverride = @{LOCALAPPDATA=$root}
 function Start-IsolatedPet {
     Start-Process -FilePath $exe -Environment $envOverride -WindowStyle Hidden -PassThru
@@ -29,15 +26,12 @@ function Invoke-IsolatedPet([switch] $CheckDuplicate) {
     if ($pet.ExitCode -ne 0) { throw 'Unexpected exit from the isolated pet' }
 }
 Invoke-IsolatedPet -CheckDuplicate
-$rustSettings = Join-Path $root KimmixPet-Rust/settings.json
-$result = Get-Content -Raw $rustSettings | ConvertFrom-Json
-if ($result.Size -ne 1.25 -or $result.Roam -or $result.Typing -or $result.Music -ne 'Off' -or $result.Gravity -or !$result.WindowJumps) { throw 'Migration failed' }
+$result = Get-Content -Raw $settings | ConvertFrom-Json
+if ($result.Size -ne 3 -or !$result.Roam -or !$result.Typing -or $result.Music -ne 'MUSIC_DJ' -or !$result.Gravity -or !$result.WindowJumps) { throw 'Default settings failed' }
 
-$result.Music = 'MUSIC_BASS'
-$result.Roam = $true
-$result | ConvertTo-Json -Compress | Set-Content $rustSettings
+'{"Size":1.25,"Roam":false,"Typing":false,"Music":"MUSIC_BASS","Gravity":false,"HideFullscreen":false,"X":230,"Y":180}' | Set-Content $settings
 Invoke-IsolatedPet
-$result = Get-Content -Raw $rustSettings | ConvertFrom-Json
-if ($result.Music -ne 'Off' -or !$result.Roam) { throw 'Rust music preference migration failed' }
-if ($hash -ne (Get-FileHash $settings).Hash) { throw 'Unexpected change to the reference preferences' }
-'Isolated startup, duplicate guard, settings import, music preference migration, defaults and save passed.'
+$result = Get-Content -Raw $settings | ConvertFrom-Json
+if ($result.Size -ne 1.25 -or $result.Roam -or $result.Typing -or $result.Gravity -or $result.HideFullscreen -or !$result.WindowJumps) { throw 'Saved settings failed' }
+if ($result.Music -ne 'Off') { throw 'Removed music preference fallback failed' }
+'Isolated startup, duplicate guard, settings defaults, persistence and music fallback passed.'

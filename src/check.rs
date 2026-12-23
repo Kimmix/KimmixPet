@@ -205,7 +205,7 @@ fn clips_and_audio() {
     audio::check_audio().unwrap()
 }
 #[test]
-fn settings_match_csharp() {
+fn settings_use_defaults_for_missing_fields() {
     let s: Settings =
         serde_json::from_str(r#"{"Size":1.25,"DjMeter":false,"WindowJumps":false}"#).unwrap();
     assert_eq!(s.size, 1.25);
