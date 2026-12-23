@@ -4,8 +4,16 @@
 
 ## Who does what
 
-- **Lead artist and reviewer — GPT-6.3 Astra, medium reasoning.** Keep sprite design, Aseprite edits, pixel-drawing Lua, timing, expressions and visual approval with the lead. If the session uses another model, tell the user before starting sprite work. This file cannot switch the parent model.
-- **Coding subagent — GPT-6.2 Sol, medium reasoning.** Delegate bounded Rust implementation, bug fixes and regression tests to this model. Use low reasoning for straightforward edits. For Codex model overrides, use `fork_turns="none"` and `model="gpt-6.2-sol"`. Include the project path, this guide, the relevant user instructions, allowed files, expected behavior and test criteria in the brief.
+This guide applies to every coding agent. Follow the roles below and use the model listed for the tool you are running in.
+
+| Role | Codex | Claude Code | Other tools |
+| --- | --- | --- | --- |
+| **Lead artist and reviewer** | GPT-6.3 Astra, medium reasoning | The session's model, Opus recommended | The strongest available model that can view images |
+| **Coding subagent** | GPT-6.2 Sol, medium reasoning | Sonnet, medium effort | A capable, lower-cost coding model |
+
+- **The lead** keeps sprite design, Aseprite edits, pixel-drawing Lua, timing, expressions and visual approval. If the session uses a model other than the one listed or recommended for the lead, tell the user before starting sprite work. This file cannot switch the session's model.
+- **The coding subagent** takes bounded Rust implementation, bug fixes and regression tests. Use low reasoning or effort for straightforward edits. Include the project path, this guide, the relevant user instructions, allowed files, expected behavior and test criteria in the brief.
+- **Starting the subagent.** In Codex, use `fork_turns="none"` and `model="gpt-6.2-sol"`. In Claude Code, call the Agent tool with `subagent_type: "general-purpose"`, `model: "sonnet"` and `effort: "medium"`. Avoid `"fork"`, which ignores the model setting. If the tool has no subagents or the listed model is unavailable, the lead does the coding and says so in the handoff.
 - Use one coding agent by default for implementation. Skip delegation for art-only work and simple documentation edits. Split independent coding tasks only when file ownership is clear. Assign a single owner to each shared file, especially `src/main.rs` and `Cargo.toml`.
 - The lead reviews the actual changes, resolves cross-feature issues, exports assets and runs the integrated checks. Have the coding agent report changed files, checks run and remaining uncertainties. Keep build, export and publish steps sequential in this shared workspace.
 
@@ -40,7 +48,7 @@ Example coding brief for a hypothetical blink feature
 ## Rust app changes and verification
 
 - Use PowerShell from the repository root so Cargo reads `.cargo/config.toml`. Use stable Rust for Windows x64 MSVC, Visual C++ build tools and a Windows SDK. Keep generated files in `target/` and `dist/` out of source edits.
-- Start in `src/main.rs` for shared state and settings, `behavior.rs` for playback and interactions, `physics.rs` for movement and perching, `native.rs` for Windows events and fullscreen handling, `menu.rs` for commands, and `render.rs` for sprite drawing. Audio lives in `src/audio.rs` and `src/audio/`. See `src/check.rs` and the feature modules for checks.
+- Start in `src/main.rs` for shared state and settings, `behavior.rs` for playback and interactions, `physics.rs` for movement and perching, `native.rs` for Windows events and fullscreen handling, `menu.rs` for commands, `signal.rs` for `--signal` reactions, and `render.rs` for sprite drawing. Audio lives in `src/audio.rs` and `src/audio/`. See `src/check.rs` and the feature modules for checks.
 - Preserve manual poses, Automatic mode and the user's preferences. The app saves preferences to `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Keep keyboard detection limited to activity notifications. Analyze audio locally in memory. Never log typed keys or save captured audio.
 - For code or embedded asset changes, run these checks before packaging. For documentation-only edits, verify affected paths and commands without rebuilding.
 
