@@ -10,8 +10,8 @@ try {
     $process = Start-Process -FilePath $exe -ArgumentList '--test' -WindowStyle Hidden -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw 'Windows self-test failed' }
     New-Item -ItemType Directory -Force -Path dist | Out-Null
-    Copy-Item -LiteralPath $exe -Destination 'dist/Kimmix Desktop Pet Rust.exe'
-    Get-Item 'dist/Kimmix Desktop Pet Rust.exe'
+    Copy-Item -LiteralPath $exe -Destination 'dist/Kimmix Desktop Pet.exe'
+    Get-Item 'dist/Kimmix Desktop Pet.exe'
 } finally {
     Pop-Location
 }

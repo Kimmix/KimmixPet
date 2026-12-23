@@ -18,7 +18,7 @@ The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Restart
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet Rust.exe** with all 303 frames, 24 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 303 frames, 24 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1
@@ -29,7 +29,7 @@ cargo clippy --locked --release --all-targets --target x86_64-pc-windows-msvc --
 With PowerShell 7.4 or newer, `.\Smoke.ps1` checks saved preferences, duplicate instance prevention and clean shutdown in a temporary settings directory. Quit the Rust pet first. The release script runs unit tests, builds the executable and runs the native self-test before copying it into dist. The app exits with nonzero status on diagnostic failure. To repeat the Windows tests, run the following on an interactive desktop. The endpoint test opens the current output device and queries media sessions. Drop tests display a temporary pet and sample pixels inside its bounds without saving screenshots.
 
 ```powershell
-$exe = (Resolve-Path '.\dist\Kimmix Desktop Pet Rust.exe').Path
+$exe = (Resolve-Path '.\dist\Kimmix Desktop Pet.exe').Path
 foreach ($options in '--test','--test --test-restart','--test --test-endpoint','--test --test-drop','--test --test-drop --soft','--test --test-drop --seat') {
     $p = Start-Process -FilePath $exe -ArgumentList $options -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Failed $options" }

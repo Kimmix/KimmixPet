@@ -1,6 +1,6 @@
 param([string]$OutputDir = (Join-Path $PSScriptRoot ("audit-" + (Get-Date -Format yyyyMMdd-HHmmss))), [switch]$Resume)
 $ErrorActionPreference='Stop'
-$exe = (Resolve-Path "$PSScriptRoot/../dist/Kimmix Desktop Pet Rust.exe").Path
+$exe = (Resolve-Path "$PSScriptRoot/../dist/Kimmix Desktop Pet.exe").Path
 if (!$Resume) { New-Item -ItemType Directory -Path $OutputDir | Out-Null }
 foreach ($run in 'rust1','rust2','rust3') {
     $path = Join-Path $OutputDir $run

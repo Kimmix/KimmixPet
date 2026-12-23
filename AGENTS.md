@@ -1,6 +1,6 @@
 # Kimmix Desktop Pet development
 
-**KimmixPet-Rust/ is the primary project.** Use it for new features, fixes, tests, performance work and releases. Read `README.md` and check `git status` before making changes. All paths below are relative to the repository root, which contains this guide and the editable artwork.
+**KimmixPet/ is the primary project.** Use it for new features, fixes, tests, performance work and releases. Read `README.md` and check `git status` before making changes. All paths below are relative to the repository root, which contains this guide and the editable artwork.
 
 ## Who does what
 
@@ -60,5 +60,5 @@ if ($test.ExitCode -ne 0) { throw "Self-test failed with exit code $($test.ExitC
 ```
 
 - Test affected interactions in the app. For landing changes, run the hard, soft and seated `--test --test-drop` scenarios in the README. For audio integration use `--test --test-endpoint`. For performance work run `--audit` in a fresh directory. Use `benchmarks/Run.ps1` for three consecutive runs.
-- When delivering a release, quit the running Rust pet cleanly before replacing its executable. Run `.\Release.ps1` to test, build, run the native self-test and package `dist/Kimmix Desktop Pet Rust.exe`. Use `.\Smoke.ps1` with PowerShell 7.4 or later for isolated startup and settings checks while the Rust pet is closed.
+- When delivering a release, quit the running Rust pet cleanly before replacing its executable. Run `.\Release.ps1` to test, build, run the native self-test and package `dist/Kimmix Desktop Pet.exe`. Use `.\Smoke.ps1` with PowerShell 7.4 or later for isolated startup and settings checks while the Rust pet is closed.
 - Report changed files, checks passed, untested behavior and whether the packaged executable was updated.

@@ -1,7 +1,7 @@
 # Check normal startup and persistence with a temporary settings root.
 # PowerShell 7.4 or newer supplies the per-process Environment parameter.
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path "$PSScriptRoot/dist/Kimmix Desktop Pet Rust.exe").Path
+$exe = (Resolve-Path "$PSScriptRoot/dist/Kimmix Desktop Pet.exe").Path
 $root = Join-Path $PSScriptRoot ("target/smoke-" + [guid]::NewGuid())
 $settings = Join-Path $root KimmixPet-Rust/settings.json
 $envOverride = @{LOCALAPPDATA=$root}
