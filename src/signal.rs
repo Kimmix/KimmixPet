@@ -26,13 +26,24 @@ pub enum Signal {
     Done,
     Failed,
     Clear,
+    Thinking,
+    Typing,
+    Building,
+    Subagent,
+    Subagents,
 }
-const NAMES: [(&str, Signal); 5] = [
+// The order defines the message codes. Append new signals to preserve existing codes.
+const NAMES: [(&str, Signal); 10] = [
     ("working", Signal::Working),
     ("waiting", Signal::Waiting),
     ("done", Signal::Done),
     ("failed", Signal::Failed),
     ("clear", Signal::Clear),
+    ("thinking", Signal::Thinking),
+    ("typing", Signal::Typing),
+    ("building", Signal::Building),
+    ("subagent", Signal::Subagent),
+    ("subagents", Signal::Subagents),
 ];
 
 // The window procedure fills this even while a menu runs its own message loop.
@@ -175,7 +186,13 @@ impl Pet {
         let signals = &mut self.signals;
         let own = signals.announced.is_some_and(|old| old.sender == sender);
         match signal {
-            Signal::Working | Signal::Waiting => {
+            Signal::Working
+            | Signal::Waiting
+            | Signal::Thinking
+            | Signal::Typing
+            | Signal::Building
+            | Signal::Subagent
+            | Signal::Subagents => {
                 replace(&mut signals.sustained, entry, |old| old.sender == sender);
                 if own {
                     signals.announced = None;
@@ -245,6 +262,11 @@ impl Signal {
             Signal::Done => "MUSIC_DANCE",
             Signal::Failed => "REBOOT",
             Signal::Clear => "IDLE",
+            Signal::Thinking => "AGENT_THINK",
+            Signal::Typing => "AGENT_TYPE",
+            Signal::Building => "AGENT_BUILD",
+            Signal::Subagent => "AGENT_SUB1",
+            Signal::Subagents => "AGENT_SUBS",
         }
     }
 }
@@ -294,7 +316,10 @@ mod tests {
     #[test]
     fn names_and_inbox() {
         assert_eq!(code("working"), Some(1));
+        assert_eq!(code("waiting"), Some(2));
         assert_eq!(code("DONE"), Some(3));
+        assert_eq!(code("failed"), Some(4));
+        assert_eq!(code("clear"), Some(5));
         assert_eq!(code("dance"), None);
         receive(0, 0);
         receive(NAMES.len() + 1, 0);
@@ -315,6 +340,34 @@ mod tests {
         pet.tick();
         assert_eq!(pet.action, "CURIOUS");
         assert!(inbox().is_empty());
+
+        for (name, wire_code, action) in [
+            ("thinking", 6, "AGENT_THINK"),
+            ("typing", 7, "AGENT_TYPE"),
+            ("building", 8, "AGENT_BUILD"),
+            ("subagent", 9, "AGENT_SUB1"),
+            ("subagents", 10, "AGENT_SUBS"),
+        ] {
+            let (code, from) = parse(&args(&format!("--signal {name}")), Untouchable).unwrap();
+            assert_eq!((code, from), (wire_code, 0));
+            receive(code, from);
+            pet.read_signals();
+            pet.tick();
+
+            let (first, last) = pet.clips[action];
+            assert_eq!(pet.durations[first..=last], [100; 16]);
+            for frame in (first..=last).cycle().take(33) {
+                assert_eq!((pet.action, pet.frame), (action, frame));
+                assert_eq!(pet.next, pet.now + 100);
+                pet.now = pet.next;
+                pet.tick();
+            }
+
+            receive(5, 0);
+            pet.read_signals();
+            pet.tick();
+            assert_eq!(pet.action, "IDLE");
+        }
     }
 
     #[test]
@@ -377,12 +430,17 @@ mod tests {
         pet.signal(Signal::Working, 1);
         pet.signal(Signal::Waiting, 2);
         pet.signal(Signal::Failed, 3);
+        pet.signal(Signal::Building, 5);
         pet.signal(Signal::Clear, 4);
         assert_eq!(run(&mut pet, 100), ["IDLE", "REBOOT"]);
         pet.signal(Signal::Clear, 3);
         assert_eq!(run(&mut pet, 100), ["REBOOT", "CURIOUS"]);
         pet.signal(Signal::Clear, 2);
         assert_eq!(run(&mut pet, 100), ["CURIOUS", "LAPTOP"]);
+        pet.signal(Signal::Clear, 1);
+        assert_eq!(run(&mut pet, 100), ["LAPTOP", "AGENT_BUILD"]);
+        pet.signal(Signal::Thinking, 5);
+        assert_eq!(run(&mut pet, 100), ["AGENT_BUILD", "AGENT_THINK"]);
     }
 
     #[test]
@@ -444,7 +502,11 @@ mod tests {
 
     #[test]
     fn click_acknowledges_waiting_only() {
-        for (signal, after) in [(Signal::Waiting, "IDLE"), (Signal::Working, "LAPTOP")] {
+        for (signal, after) in [
+            (Signal::Waiting, "IDLE"),
+            (Signal::Working, "LAPTOP"),
+            (Signal::Typing, "AGENT_TYPE"),
+        ] {
             let mut pet = pet();
             pet.signal(signal, 0);
             run(&mut pet, 100);

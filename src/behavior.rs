@@ -12,6 +12,13 @@ pub(crate) fn is_music(action: &str) -> bool {
     MUSIC_ACTIONS.contains(&action)
 }
 
+fn is_agent_activity(action: &str) -> bool {
+    matches!(
+        action,
+        "AGENT_THINK" | "AGENT_TYPE" | "AGENT_BUILD" | "AGENT_SUB1" | "AGENT_SUBS"
+    )
+}
+
 #[derive(Default)]
 pub struct Behavior {
     idle_actions: Vec<&'static str>,
@@ -109,6 +116,7 @@ impl Pet {
             "LAPTOP" => self.show_frame(last - 3),
             "CURIOUS" | "REBOOT" if self.signal_loops() => self.show_frame(first),
             "BOX" | "LURK" | "SIT" | "SIT_D" => self.next = self.now + 350,
+            action if is_agent_activity(action) => self.show_frame(first),
             _ => self.play("IDLE", 0, 0),
         }
     }
@@ -233,11 +241,13 @@ impl Pet {
             self.play(action, 0, 0);
         }
 
+        let agent_activity = is_agent_activity(self.action);
         let interruptible = matches!(
             self.action,
             "IDLE" | "PERCH" | "WALK" | "BOX" | "LAPTOP" | "SIT" | "LURK"
         ) || is_music(self.action)
-            || IDLE_ACTIONS.contains(&self.action);
+            || IDLE_ACTIONS.contains(&self.action)
+            || agent_activity;
         if interruptible && let Some(action) = self.signal_action() {
             if self.action != action {
                 self.play(action, 0, 0);
@@ -281,7 +291,7 @@ impl Pet {
             self.play("STAND", 0, 0);
         } else if typing && self.action != "LAPTOP" {
             self.play("LAPTOP", 0, 0);
-        } else if !typing && matches!(self.action, "LAPTOP" | "LURK") {
+        } else if !typing && (matches!(self.action, "LAPTOP" | "LURK") || agent_activity) {
             self.play("IDLE", 0, 0);
         } else if matches!(self.action, "PERCH" | "IDLE") && self.now >= self.decision {
             if self.can_window_jump()
@@ -397,6 +407,7 @@ impl Pet {
             || !(17.0..=54.0).contains(&x)
             || !(18.0..=38.0).contains(&y)
             || !(matches!(self.action, "IDLE" | "PERCH" | "WALK" | "LAPTOP")
+                || is_agent_activity(self.action)
                 || IDLE_ACTIONS.contains(&self.action)
                 || is_music(self.action))
         {
@@ -586,7 +597,7 @@ impl Pet {
         pet.behavior.repeat_gap = 33;
 
         require(
-            pet.durations.len() == 303 && pet.clips.len() == 24,
+            pet.durations.len() == 383 && pet.clips.len() == 29,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet

@@ -27,6 +27,13 @@ const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_CHILL", "Headphone nod"),
     ("MUSIC_DANCE", "Equalizer dance"),
 ];
+const AGENT_POSES: [(&str, &str); 5] = [
+    ("AGENT_THINK", "Agent thinking"),
+    ("AGENT_TYPE", "Agent typing"),
+    ("AGENT_BUILD", "Agent building"),
+    ("AGENT_SUB1", "One subagent"),
+    ("AGENT_SUBS", "Multiple subagents"),
+];
 pub(crate) const SIZES: [f64; 9] = [1., 1.25, 1.5, 1.75, 2., 3., 4., 5., 6.];
 const LEVELS: [&str; 4] = ["Moon", "Light", "Normal", "Heavy"];
 unsafe fn sub(root: HMENU, label: &str) -> HMENU {
@@ -147,7 +154,7 @@ impl Pet {
         let poses = sub(root, "Animations");
         let music = sub(root, "When music plays");
         item(music, 30, "Off", s.music == "Off");
-        for (i, &(k, l)) in POSES.iter().chain(MUSIC.iter()).enumerate() {
+        for (i, &(k, l)) in POSES.iter().chain(&MUSIC).chain(&AGENT_POSES).enumerate() {
             item(poses, 100 + i, l, self.locked && self.action == k)
         }
         for (i, &(k, l)) in MUSIC.iter().enumerate() {
@@ -272,8 +279,8 @@ impl Pet {
                 }
             }
             110..=119 => self.react(POSES[id - 100].0),
-            120..=122 => {
-                let key = MUSIC[id - 120].0;
+            120..=127 => {
+                let key = MUSIC.iter().chain(&AGENT_POSES).nth(id - 120).unwrap().0;
                 if self.flying {
                     self.hold_after_fall(key)
                 } else {
@@ -307,18 +314,21 @@ fn commands() {
         assert_eq!(p.x + p.w() as f64 / 2., center);
         assert_eq!(p.y + p.h() as f64, bottom);
     }
-    for (i, &(tag, _)) in POSES.iter().chain(MUSIC.iter()).enumerate() {
+    for (i, &(tag, _)) in POSES.iter().chain(&MUSIC).chain(&AGENT_POSES).enumerate() {
         unsafe { p.select(100 + i, &[]) };
         assert_eq!(p.action, tag);
+        if i >= POSES.len() + MUSIC.len() {
+            assert!(p.locked);
+        }
     }
     for (i, &(tag, _)) in MUSIC.iter().enumerate() {
         unsafe { p.select(31 + i, &[]) };
         assert_eq!(p.settings.music, tag);
     }
-    for id in (34..=37).chain(123..=126) {
+    for id in (34..=37).chain(128..=131) {
         unsafe { p.select(id, &[]) };
         assert_eq!(p.settings.music, "MUSIC_DANCE");
-        assert_eq!(p.action, "MUSIC_DANCE");
+        assert_eq!(p.action, "AGENT_SUBS");
     }
     unsafe {
         p.select(1, &[]);
@@ -341,6 +351,7 @@ fn picks_during_a_fall() {
         (106, "BOX", true),
         (121, "MUSIC_CHILL", false),
         (121, "MUSIC_CHILL", true),
+        (125, "AGENT_BUILD", true),
         (1, "IDLE", false),
     ] {
         let mut p = Pet::new();

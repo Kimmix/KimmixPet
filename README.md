@@ -24,18 +24,25 @@ Scripts, build tools and coding agents can tell the running pet what they are do
 
 ```powershell
 & '.\dist\Kimmix Desktop Pet.exe' --signal done
-& '.\dist\Kimmix Desktop Pet.exe' --signal working --id build
+& '.\dist\Kimmix Desktop Pet.exe' --signal building --id build
 ```
 
 | Signal | Reaction | Ends |
 | --- | --- | --- |
 | `working` | Laptop | On that sender's next signal, or after 10 minutes |
+| `thinking` | Thought bubble | Same as `working` |
+| `typing` | Laptop with live code | Same as `working` |
+| `building` | Welding | Same as `working` |
+| `subagent` | High-five with one helper | Same as `working` |
+| `subagents` | Mini squad with two or more helpers | Same as `working` |
 | `waiting` | Curious ears, repeating | When you click Kimmix, on that sender's next signal, or after 10 minutes |
 | `done` | Equalizer dance | After about 5 seconds |
 | `failed` | Visor reboot | After about 5 seconds |
 | `clear` | Back to normal | |
 
-Add `--id` with any name to track several senders separately. When one finishes, Kimmix dances and then returns to his laptop if another is still working. `waiting` shows before `working`, and `done` does not cut off another sender's `failed`. Signals without `--id` share one sender, where the latest wins.
+To preview the five agent animations, right-click Kimmix and open **Animations**. Choose **Automatic** to resume normal behavior. Your integration must send the activity it wants to display. Kimmix doesn't count subagents or inspect what you type.
+
+Add `--id` with any name to track several senders separately. When one finishes, Kimmix dances and then resumes the next active sender's animation. `waiting` takes priority over all work activities, and `done` does not cut off another sender's `failed`. Signals without `--id` share one sender, where the latest wins.
 
 Signals take priority over music, typing, rest and roaming, but not over held poses, dragging or falling. During a fullscreen app each sender's latest signal waits until Kimmix is visible again. **React to signals** in the menu turns the feature off, and **Automatic** clears all current signals.
 
@@ -58,7 +65,7 @@ To connect Claude Code, merge these [hooks](https://code.claude.com/docs/en/hook
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet.exe** with all 303 frames, 24 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 383 frames, 29 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1

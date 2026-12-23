@@ -39,7 +39,7 @@ From the repository root in PowerShell, export the tracked master with the comma
 
 Give the coding agent the exact tag, frame count, timing, loop start or one-shot ending, trigger, interruption rules and return pose. Agree on those details before parallel work. The agent can implement behavior against this description while the lead draws.
 
-The current export has **303 frames in 24 tags**, ending in `EDGE`. Aseprite Lua frame numbers start at 1. JSON tag ranges start at 0 and include both endpoints. Check actual ranges and durations in `assets/frames.json`. When the layout changes, update the inventory assertions in `src/behavior.rs`, related checks and documentation together.
+The current export has **383 frames in 29 tags**, ending in `AGENT_SUBS`. Aseprite Lua frame numbers start at 1. JSON tag ranges start at 0 and include both endpoints. Check actual ranges and durations in `assets/frames.json`. When the layout changes, update the inventory assertions in `src/behavior.rs`, related checks and documentation together.
 
 Example coding brief for a hypothetical blink feature
 
