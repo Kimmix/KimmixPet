@@ -11,7 +11,7 @@ The sibling [C# app](../KimmixPet/README.md) is the reference. The owner confirm
 
 ## Playback and interaction
 
-- [x] Verify all 391 frames and 28 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. The four record-player variants each play a six-frame transformation followed by a 16-frame loop. Laptop repeats its last four frames. Mirror the right-facing walk when traveling left.
+- [x] Verify all 303 frames and 24 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. DJ, Chill and Dance each loop through 16 frames. Laptop repeats its last four frames. Mirror the right-facing walk when traveling left.
 - [x] Match the Windows double-click interval. A single click triggers Glitch jump and a double-click triggers Dramatic flop followed by Spring up. Drag starts pickup, loops while held and uses height-matched landing frames on a very short drag. Handle lost pointer capture and restore held poses after regular landings.
 - [x] Trigger the head-pat reaction on a horizontal pass and reversal inside the head area. Restore the previous held pose or automatic desktop or seated animation afterward. Shuffle curious ears, sneeze and visor reboot once per cycle without adjacent repeats.
 - [ ] Preserve action priorities and transitions. Active clicks and held poses take precedence over music. Music takes precedence over rest, typing and roaming. Automatic rest begins after 60 seconds without input and uses the blanket from 10 pm to 6 am local time. Manual Walk remains available with Roam disabled.
@@ -26,7 +26,7 @@ The sibling [C# app](../KimmixPet/README.md) is the reference. The owner confirm
 
 ## Music and audio
 
-- [ ] Poll Windows media sessions once per second for playing music or unspecified media. Skip video sessions and recover from disappearing players. Preserve all seven choices, Off, manual previews and the saved automatic choice.
+- [ ] Poll Windows media sessions once per second for playing music or unspecified media. Skip video sessions and recover from disappearing players. Preserve DJ, Chill and Dance, Off, manual previews and the saved automatic choice.
 - [ ] Sync DJ scratch to the default multimedia output’s WASAPI loopback while enabled, including during a manual DJ pose. Show fresh BPM and return to original timing during silence or loss of a reliable beat. Preserve original timing for the other music poses. Keep samples local and in memory, with no microphone access, saved audio or transmission.
 - [ ] Show the DJ deck output peak independently of beat sync. Match the cyan-to-pink fill, short peak hold and stepped decay. Restore the original deck lights when disabled. Recover from audio endpoint changes and release audio resources when the feature becomes inactive.
 

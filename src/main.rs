@@ -81,6 +81,9 @@ impl Settings {
         .and_then(|v| serde_json::from_slice(&v).ok())
         .unwrap_or_default();
         s.size = s.size.clamp(1., 6.);
+        if s.music != "Off" && !behavior::is_music(&s.music) {
+            s.music = "Off".into();
+        }
         s
     }
 }

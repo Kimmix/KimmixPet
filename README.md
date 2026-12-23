@@ -1,6 +1,6 @@
 # Kimmix Desktop Pet for Windows x64
 
-Run **dist/Kimmix Desktop Pet Rust.exe**. The executable includes the 391-frame sprite sheet, 28 animation tags, icon and C runtime. It uses native Windows APIs and needs neither .NET nor Aseprite. A build from a fresh clone creates the executable with `.\Release.ps1`.
+Run **dist/Kimmix Desktop Pet Rust.exe**. The executable includes the 303-frame sprite sheet, 24 animation tags, icon and C runtime. It uses native Windows APIs and needs neither .NET nor Aseprite. A build from a fresh clone creates the executable with `.\Release.ps1`.
 
 ## Controls
 
@@ -8,7 +8,7 @@ Run **dist/Kimmix Desktop Pet Rust.exe**. The executable includes the 391-frame 
 - Right-click the sprite or tray icon to choose a size, preview animations, select music responses, change physics or perch on an eligible window. **Automatic** releases a held pose. Left-click the tray icon to bring Kimmix to the pointer's monitor.
 - **Physics** controls gravity, throwing, bounce, hard landings, window landings and targeted jumps. With gravity disabled Kimmix stays where you put him. **Perch on window** works independently.
 - **Laptop while typing** counts keyboard device notifications without retrieving key values. **Rest after 1 minute** uses the blanket between 10 pm and 6 am. **Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
-- **When music plays** follows Windows media sessions. Select Off or one of seven responses. While DJ scratch is active, beat sync analyzes the default multimedia output via WASAPI loopback, including other apps. The level meter works independently. No microphone input, saved audio or network transmission. Some players omit media metadata and irregular rhythms can produce half-time or double-time estimates.
+- **When music plays** follows Windows media sessions. Select Off or one of three responses. While DJ scratch is active, beat sync analyzes the default multimedia output via WASAPI loopback, including other apps. The level meter works independently. No microphone input, saved audio or network transmission. Some players omit media metadata and irregular rhythms can produce half-time or double-time estimates.
 
 On first launch the app reads existing C# preferences if present. It writes only to `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Restart returns to Automatic. Rust uses a separate single-instance guard so both versions can coexist. Quit one from its tray menu to avoid duplicate pets. Neither diagnostic mode nor the benchmark saves preferences.
 

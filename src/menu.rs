@@ -22,14 +22,10 @@ const POSES: [(&str, &str); 20] = [
     ("STARTLE", "Startled wake-up"),
     ("EDGE", "Edge hesitation"),
 ];
-const MUSIC: [(&str, &str); 7] = [
+const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_DJ", "DJ scratch"),
     ("MUSIC_CHILL", "Headphone nod"),
     ("MUSIC_DANCE", "Equalizer dance"),
-    ("MUSIC_PLAYER", "Record player transformation"),
-    ("MUSIC_SING", "Record player · Singalong"),
-    ("MUSIC_HOWL", "Record player · High note"),
-    ("MUSIC_BASS", "Record player · Bass bounce"),
 ];
 const SIZES: [f64; 9] = [1., 1.25, 1.5, 1.75, 2., 3., 4., 5., 6.];
 const LEVELS: [&str; 4] = ["Moon", "Light", "Normal", "Heavy"];
@@ -186,7 +182,7 @@ impl Pet {
             15 => s.hard_landing = !s.hard_landing,
             20..=23 => s.gravity_level = LEVELS[id - 20].into(),
             30 => s.music = "Off".into(),
-            31..=37 => s.music = MUSIC[id - 31].0.into(),
+            31..=33 => s.music = MUSIC[id - 31].0.into(),
             38 => s.beat_sync = !s.beat_sync,
             39 => s.dj_meter = !s.dj_meter,
             40..=48 => self.resize(SIZES[id - 40]),
@@ -222,7 +218,7 @@ impl Pet {
                 self.play(key, 0, 0)
             }
             110..=119 => self.react(POSES[id - 100].0),
-            120..=126 => {
+            120..=122 => {
                 self.locked = true;
                 self.play(MUSIC[id - 120].0, 0, 0)
             }
@@ -259,6 +255,11 @@ fn commands() {
     for (i, &(tag, _)) in MUSIC.iter().enumerate() {
         unsafe { p.select(31 + i, &[]) };
         assert_eq!(p.settings.music, tag);
+    }
+    for id in (34..=37).chain(123..=126) {
+        unsafe { p.select(id, &[]) };
+        assert_eq!(p.settings.music, "MUSIC_DANCE");
+        assert_eq!(p.action, "MUSIC_DANCE");
     }
     unsafe {
         p.select(1, &[]);

@@ -6,15 +6,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 const IDLE_ACTIONS: [&str; 3] = ["CURIOUS", "SNEEZE", "REBOOT"];
-const MUSIC_ACTIONS: [&str; 7] = [
-    "MUSIC_DJ",
-    "MUSIC_CHILL",
-    "MUSIC_DANCE",
-    "MUSIC_PLAYER",
-    "MUSIC_SING",
-    "MUSIC_HOWL",
-    "MUSIC_BASS",
-];
+const MUSIC_ACTIONS: [&str; 3] = ["MUSIC_DJ", "MUSIC_CHILL", "MUSIC_DANCE"];
 
 pub(crate) fn is_music(action: &str) -> bool {
     MUSIC_ACTIONS.contains(&action)
@@ -109,9 +101,6 @@ impl Pet {
             }
             "PERCH" | "IDLE" | "WALK" | "MUSIC_DJ" | "MUSIC_CHILL" | "MUSIC_DANCE" => {
                 self.show_frame(first);
-            }
-            "MUSIC_PLAYER" | "MUSIC_SING" | "MUSIC_HOWL" | "MUSIC_BASS" => {
-                self.show_frame(first + 6);
             }
             "LAPTOP" => self.show_frame(last - 3),
             "BOX" | "LURK" | "SIT" | "SIT_D" => self.next = self.now + 350,
@@ -554,7 +543,7 @@ impl Pet {
         pet.settings.roam = false;
 
         require(
-            pet.durations.len() == 391 && pet.clips.len() == 28,
+            pet.durations.len() == 303 && pet.clips.len() == 24,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
@@ -598,26 +587,22 @@ impl Pet {
 
         pet.music_playing = true;
         for action in MUSIC_ACTIONS {
+            let (first, last) = pet.clips[action];
+            require(
+                pet.durations[first..=last] == [100; 16],
+                "Music frame timing",
+            )?;
             pet.settings.music = action.into();
             pet.tick();
-            require(pet.action == action, "Automatic music selection")?;
-            let intro = if action == "MUSIC_PLAYER"
-                || action == "MUSIC_SING"
-                || action == "MUSIC_HOWL"
-                || action == "MUSIC_BASS"
-            {
-                6
-            } else {
-                0
-            };
-            for _ in 0..intro {
-                pet.advance();
-            }
+            require(
+                pet.action == action && pet.frame == first,
+                "Automatic music selection",
+            )?;
             for _ in 0..2 {
                 for _ in 0..16 {
                     pet.advance();
                 }
-                require(pet.frame == pet.clips[action].0 + intro, "Music loop")?;
+                require(pet.action == action && pet.frame == first, "Music loop")?;
             }
         }
         pet.locked = true;
@@ -626,7 +611,7 @@ impl Pet {
         require(pet.action == "BOX", "Held pose priority")?;
         pet.locked = false;
         pet.tick();
-        require(pet.action == "MUSIC_BASS", "Release held pose")?;
+        require(pet.action == "MUSIC_DANCE", "Release held pose")?;
         pet.music_playing = false;
         pet.tick();
         require(pet.action == "IDLE", "Music pause")?;
