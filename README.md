@@ -34,11 +34,11 @@ foreach ($options in '--test','--test --test-restart','--test --test-endpoint','
 
 ## Sprite export
 
-The repository includes the exported artwork in `assets/`. Regular builds and tests use these files directly. After editing `..\Kimmix-Complete.aseprite`, run the following from the Rust project directory.
+The repository includes the [editable master](Kimmix-Complete.aseprite), [development guide](AGENTS.md) and exported artwork in `assets/`. Regular builds and tests use these files directly. After editing `Kimmix-Complete.aseprite`, run the following from the Rust project directory.
 
 ```powershell
 .\Export.ps1
-git diff --stat -- assets
+git diff --stat -- Kimmix-Complete.aseprite assets
 ```
 
 The exporter uses Steam Aseprite by default. Pass `-Master` and `-Aseprite` to override the source and executable paths. It stages the ten-column sheet, frame metadata and icon before updating `assets/sheet.png`, `assets/frames.json` and `assets/pet.ico`. Review tag counts, transitions and tests after any animation change. Rebuild to embed changed assets. See [feature coverage](PARITY.md) and [performance results](benchmarks/README.md).

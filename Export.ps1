@@ -1,5 +1,5 @@
 param(
-    [string]$Master = (Join-Path $PSScriptRoot '..\Kimmix-Complete.aseprite'),
+    [string]$Master = (Join-Path $PSScriptRoot 'Kimmix-Complete.aseprite'),
     [string]$Aseprite = 'C:\Program Files (x86)\Steam\steamapps\common\Aseprite\Aseprite.exe'
 )
 
