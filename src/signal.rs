@@ -1,4 +1,4 @@
-//! Status updates from other programs, sent with `--signal <name>`.
+//! Status updates from other programs, sent with `--signal` or `--agent-hook`.
 //!
 //! The sending process posts two numbers to the running pet's window: the signal and
 //! a hash naming the sender (`--id <text>`, or the `session_id` of hook JSON on stdin
@@ -9,6 +9,9 @@ use std::io::Read;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use windows_sys::w;
 
+mod hook;
+pub use hook::{AGENT_MESSAGE, send_agent};
+
 pub const MESSAGE: u32 = WM_APP + 5;
 // The class, mutex names and settings folder keep their old names so that installed
 // versions and saved settings stay compatible.
@@ -18,6 +21,8 @@ const EXPIRES_MS: i64 = 10 * 60 * 1000;
 /// Two passes of Visor reboot or three of Equalizer dance.
 const ANNOUNCE_MS: i64 = 4800;
 const MAX_SENDERS: usize = 32;
+const MAX_HOOK_UPDATES: usize = 256;
+const MAX_HELPERS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Signal {
@@ -46,11 +51,32 @@ const NAMES: [(&str, Signal); 10] = [
     ("subagents", Signal::Subagents),
 ];
 
-// The window procedure fills this even while a menu runs its own message loop.
-// Holds the latest code (one plus an index into NAMES) of each sender, oldest first.
-static INBOX: Mutex<Vec<(usize, isize)>> = Mutex::new(Vec::new());
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sender {
+    Manual(isize),
+    Hook(isize),
+}
 
-fn inbox() -> MutexGuard<'static, Vec<(usize, isize)>> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Update {
+    Activity(Signal),
+    HelperStart(usize),
+    HelperStop(usize),
+}
+
+impl Update {
+    fn is_tool_activity(self) -> bool {
+        matches!(
+            self,
+            Self::Activity(Signal::Thinking | Signal::Typing | Signal::Building)
+        )
+    }
+}
+
+// The window procedure fills this even while a menu runs its own message loop.
+static INBOX: Mutex<Vec<(Update, Sender)>> = Mutex::new(Vec::new());
+
+fn inbox() -> MutexGuard<'static, Vec<(Update, Sender)>> {
     INBOX.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -65,8 +91,53 @@ fn replace<T>(list: &mut Vec<T>, entry: T, same: impl Fn(&T) -> bool) {
 
 pub fn receive(code: usize, sender: isize) {
     if (1..=NAMES.len()).contains(&code) {
-        replace(&mut inbox(), (code, sender), |old| old.1 == sender);
+        let sender = Sender::Manual(sender);
+        let mut queue = inbox();
+        queue.retain(|old| old.1 != sender);
+        push_update(&mut queue, Update::Activity(NAMES[code - 1].1), sender);
     }
+}
+
+pub fn receive_agent(code: usize, sender: isize) {
+    if sender != 0
+        && let Some(update) = hook::decode(code)
+    {
+        push_update(&mut inbox(), update, Sender::Hook(sender));
+    }
+}
+
+fn push_update(queue: &mut Vec<(Update, Sender)>, update: Update, sender: Sender) {
+    let limit = match sender {
+        Sender::Manual(_) => MAX_SENDERS,
+        Sender::Hook(_) => MAX_HOOK_UPDATES,
+    };
+    if matches!(sender, Sender::Hook(_))
+        && update.is_tool_activity()
+        && let Some(index) = queue.iter().rposition(|(_, from)| *from == sender)
+        && queue[index].0.is_tool_activity()
+    {
+        queue.remove(index);
+    }
+    let family = std::mem::discriminant(&sender);
+    let mut same_family = queue
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, from))| std::mem::discriminant(from) == family);
+    if let Some((first, _)) = same_family.next()
+        && same_family.count() + 1 >= limit
+    {
+        let discard = match sender {
+            Sender::Hook(_) => queue
+                .iter()
+                .position(|(update, from)| {
+                    matches!(from, Sender::Hook(_)) && update.is_tool_activity()
+                })
+                .unwrap_or(first),
+            Sender::Manual(_) => first,
+        };
+        queue.remove(discard);
+    }
+    queue.push((update, sender));
 }
 
 fn code(name: &str) -> Option<usize> {
@@ -129,12 +200,22 @@ pub fn send(args: &[String], input: impl Read) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
 struct Entry {
-    sender: isize,
+    sender: Sender,
     signal: Signal,
     until: i64,
     shown: bool,
+    helpers: Vec<(usize, i64)>,
+}
+
+impl Entry {
+    fn effective_signal(&self) -> Signal {
+        match (self.signal, self.helpers.len()) {
+            (Signal::Waiting, _) | (_, 0) => self.signal,
+            (_, 1) => Signal::Subagent,
+            _ => Signal::Subagents,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -152,7 +233,13 @@ impl Signals {
             .sustained
             .iter()
             .position(|entry| entry.signal == Signal::Waiting);
-        waiting.or_else(|| (!self.sustained.is_empty()).then_some(0))
+        waiting
+            .or_else(|| {
+                self.sustained
+                    .iter()
+                    .position(|entry| !entry.helpers.is_empty())
+            })
+            .or_else(|| (!self.sustained.is_empty()).then_some(0))
     }
 
     fn current(&self) -> Option<&Entry> {
@@ -167,24 +254,68 @@ impl Pet {
     /// is shown afterward.
     pub fn read_signals(&mut self) {
         let received = std::mem::take(&mut *inbox());
-        for (code, sender) in received {
-            self.signal(NAMES[code - 1].1, sender);
+        for (update, sender) in received {
+            self.apply_update(update, sender);
         }
     }
 
-    pub fn signal(&mut self, signal: Signal, sender: isize) {
+    fn apply_update(&mut self, update: Update, sender: Sender) {
         if !self.settings.signals {
             return;
         }
+        match update {
+            Update::Activity(signal) => self.apply_signal(signal, sender),
+            Update::HelperStart(id) => self.update_helper(sender, id, true),
+            Update::HelperStop(id) => self.update_helper(sender, id, false),
+        }
+    }
+
+    fn update_helper(&mut self, sender: Sender, id: usize, start: bool) {
+        let signals = &mut self.signals;
         let now = self.now;
-        let entry = Entry {
+        signals.expire_sustained(now);
+        if start && !signals.sustained.iter().any(|entry| entry.sender == sender) {
+            self.apply_signal(Signal::Thinking, sender);
+        }
+        let Some(entry) = self
+            .signals
+            .sustained
+            .iter_mut()
+            .find(|entry| entry.sender == sender)
+        else {
+            return;
+        };
+        let existing = entry.helpers.iter().position(|(agent, _)| *agent == id);
+        if start {
+            let until = now + EXPIRES_MS;
+            if let Some(index) = existing {
+                entry.helpers[index].1 = until;
+            } else if entry.helpers.len() < MAX_HELPERS {
+                entry.helpers.push((id, until));
+            }
+            entry.until = until;
+        } else if let Some(index) = existing {
+            entry.helpers.swap_remove(index);
+            if entry.helpers.is_empty() {
+                self.apply_signal(Signal::Thinking, sender);
+            }
+        }
+    }
+
+    fn apply_signal(&mut self, signal: Signal, sender: Sender) {
+        let now = self.now;
+        let mut entry = Entry {
             sender,
             signal,
             until: now + EXPIRES_MS,
             shown: false,
+            helpers: Vec::new(),
         };
         let signals = &mut self.signals;
-        let own = signals.announced.is_some_and(|old| old.sender == sender);
+        let own = signals
+            .announced
+            .as_ref()
+            .is_some_and(|old| old.sender == sender);
         match signal {
             Signal::Working
             | Signal::Waiting
@@ -193,6 +324,13 @@ impl Pet {
             | Signal::Building
             | Signal::Subagent
             | Signal::Subagents => {
+                if let Some(old) = signals
+                    .sustained
+                    .iter_mut()
+                    .find(|old| old.sender == sender)
+                {
+                    entry.helpers = std::mem::take(&mut old.helpers);
+                }
                 replace(&mut signals.sustained, entry, |old| old.sender == sender);
                 if own {
                     signals.announced = None;
@@ -205,6 +343,7 @@ impl Pet {
                     && !own
                     && signals
                         .announced
+                        .as_ref()
                         .is_some_and(|old| old.signal == Signal::Failed && now < old.until);
                 if !hides_failure {
                     signals.announced = Some(entry);
@@ -221,17 +360,24 @@ impl Pet {
 
     /// Clicking Kimmix acknowledges requests for attention.
     pub fn acknowledge_signal(&mut self) {
-        self.signals
-            .sustained
-            .retain(|entry| entry.signal != Signal::Waiting);
+        self.signals.sustained.retain_mut(|entry| {
+            if entry.signal == Signal::Waiting && !entry.helpers.is_empty() {
+                entry.signal = Signal::Thinking;
+            }
+            entry.signal != Signal::Waiting
+        });
     }
 
     /// Returns the animation for the current signal and drops those that have run out.
     pub fn signal_action(&mut self) -> Option<&'static str> {
         let now = self.now;
         let signals = &mut self.signals;
-        signals.sustained.retain(|entry| now < entry.until);
-        if signals.announced.is_some_and(|entry| now >= entry.until) {
+        signals.expire_sustained(now);
+        if signals
+            .announced
+            .as_ref()
+            .is_some_and(|entry| now >= entry.until)
+        {
             signals.announced = None;
         }
         if let Some(entry) = &mut signals.announced {
@@ -244,13 +390,22 @@ impl Pet {
         let index = signals.foremost()?;
         let entry = &mut signals.sustained[index];
         entry.shown = true;
-        Some(entry.signal.action())
+        Some(entry.effective_signal().action())
     }
 
     pub fn signal_loops(&self) -> bool {
         self.signals
             .current()
-            .is_some_and(|entry| entry.shown && entry.signal.action() == self.action)
+            .is_some_and(|entry| entry.shown && entry.effective_signal().action() == self.action)
+    }
+}
+
+impl Signals {
+    fn expire_sustained(&mut self, now: i64) {
+        self.sustained.retain_mut(|entry| {
+            entry.helpers.retain(|(_, until)| now < *until);
+            now < entry.until
+        });
     }
 }
 
@@ -274,6 +429,12 @@ impl Signal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Pet {
+        fn signal(&mut self, signal: Signal, sender: isize) {
+            self.apply_update(Update::Activity(signal), Sender::Manual(sender));
+        }
+    }
 
     fn pet() -> Pet {
         let mut pet = Pet::new();
@@ -327,12 +488,21 @@ mod tests {
         receive(1, 7);
         receive(2, 8);
         receive(3, 7);
-        assert_eq!(*inbox(), [(2, 8), (3, 7)]);
+        assert_eq!(
+            *inbox(),
+            [
+                (Update::Activity(Signal::Waiting), Sender::Manual(8)),
+                (Update::Activity(Signal::Done), Sender::Manual(7)),
+            ]
+        );
         for from in 100..140 {
             receive(1, from);
         }
         assert_eq!(inbox().len(), MAX_SENDERS);
-        assert_eq!(inbox()[0], (1, 108));
+        assert_eq!(
+            inbox()[0],
+            (Update::Activity(Signal::Working), Sender::Manual(108))
+        );
         inbox().clear();
         receive(2, 0);
         let mut pet = pet();
@@ -368,6 +538,87 @@ mod tests {
             pet.tick();
             assert_eq!(pet.action, "IDLE");
         }
+
+        receive_agent(0x10b, 1);
+        receive_agent(0x20b, 1);
+        receive_agent(0x20b, 1);
+        receive_agent(0x10c, 1);
+        pet.read_signals();
+        assert_eq!(pet.signal_action(), Some("AGENT_SUB1"));
+        receive_agent(0x30b, 1);
+        receive_agent(8, 1);
+        pet.read_signals();
+        assert_eq!(pet.signal_action(), Some("AGENT_SUBS"));
+        receive_agent(0x30c, 1);
+        receive_agent(0x20c, 1);
+        pet.read_signals();
+        assert_eq!(pet.signal_action(), Some("AGENT_THINK"));
+        assert!(inbox().is_empty());
+    }
+
+    #[test]
+    fn helpers_prioritize_tool_work_and_resume_after_waiting() {
+        use Signal::{Building, Thinking, Typing, Waiting};
+        use Update::{Activity, HelperStart, HelperStop};
+        let mut pet = pet();
+        let parent = Sender::Hook(1);
+        let other = Sender::Hook(2);
+        pet.signal(Signal::Working, 1);
+        for (update, from, expected) in [
+            (HelperStart(1), parent, "AGENT_SUB1"),
+            (Activity(Typing), parent, "AGENT_SUB1"),
+            (Activity(Building), other, "AGENT_SUB1"),
+            (HelperStart(2), parent, "AGENT_SUBS"),
+            (Activity(Waiting), parent, "CURIOUS"),
+            (Activity(Building), parent, "AGENT_SUBS"),
+            (HelperStop(2), other, "AGENT_SUBS"),
+            (HelperStop(1), parent, "AGENT_SUB1"),
+            (HelperStop(2), parent, "LAPTOP"),
+        ] {
+            pet.apply_update(update, from);
+            assert_eq!(pet.signal_action(), Some(expected));
+        }
+        pet.signal(Signal::Clear, 1);
+        assert_eq!(pet.signal_action(), Some("AGENT_BUILD"));
+        pet.apply_update(Activity(Signal::Clear), other);
+        assert_eq!(pet.signal_action(), Some(Thinking.action()));
+    }
+
+    #[test]
+    fn helper_state_clears_on_completion_reset_and_expiry() {
+        use Signal::{Building, Clear, Done, Failed};
+        use Update::{Activity, HelperStart, HelperStop};
+        let parent = Sender::Hook(1);
+        for terminal in [Clear, Done, Failed] {
+            let mut pet = pet();
+            pet.apply_update(HelperStart(9), parent);
+            pet.apply_update(Activity(terminal), parent);
+            pet.apply_update(HelperStop(9), parent);
+            assert_eq!(
+                pet.signal_action(),
+                (terminal != Clear).then_some(terminal.action())
+            );
+            pet.apply_update(Activity(Building), parent);
+            assert_eq!(pet.signal_action(), Some("AGENT_BUILD"));
+        }
+
+        let mut pet = pet();
+        pet.settings.signals = false;
+        pet.apply_update(HelperStart(9), parent);
+        assert_eq!(pet.signal_action(), None);
+        pet.settings.signals = true;
+        pet.apply_update(HelperStart(9), parent);
+        pet.signals = Default::default();
+        pet.apply_update(HelperStop(9), parent);
+        assert_eq!(pet.signal_action(), None);
+
+        pet.apply_update(HelperStart(9), parent);
+        pet.now += EXPIRES_MS - 1;
+        pet.apply_update(Activity(Building), parent);
+        assert_eq!(pet.signal_action(), Some("AGENT_SUB1"));
+        pet.now += 1;
+        pet.apply_update(HelperStop(9), parent);
+        assert_eq!(pet.signal_action(), Some("AGENT_BUILD"));
     }
 
     #[test]

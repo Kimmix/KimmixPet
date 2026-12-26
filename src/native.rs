@@ -72,6 +72,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             signal::receive(w, l);
             0
         }
+        signal::AGENT_MESSAGE => {
+            signal::receive_agent(w, l);
+            0
+        }
         // The main loop takes its own timers, so these arrive from a menu's loop.
         WM_TIMER => {
             menu_timer(h);
@@ -483,6 +487,10 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
 pub unsafe fn run(args: &[String]) -> Result<bool, String> {
     if args.iter().any(|a| a == "--signal") {
         return signal::send(args, std::io::stdin().lock()).map(|_| false);
+    }
+    if args.iter().any(|a| a == "--agent-hook") {
+        signal::send_agent(args, std::io::stdin().lock());
+        return Ok(false);
     }
     let suffix = if args.iter().any(|a| a == "--test") {
         "Test"

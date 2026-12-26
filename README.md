@@ -40,7 +40,7 @@ Scripts, build tools and coding agents can tell the running pet what they are do
 | `failed` | Visor reboot | After about 5 seconds |
 | `clear` | Back to normal | |
 
-To preview the five agent animations, right-click Kimmix and open **Animations**. Choose **Automatic** to resume normal behavior. Your integration must send the activity it wants to display. Kimmix doesn't count subagents or inspect what you type.
+To preview the five agent animations, right-click Kimmix and open **Animations**. Choose **Automatic** to resume normal behavior. Send an explicit activity with `--signal`, or use the hooks below to follow the agent automatically.
 
 Add `--id` with any name to track several senders separately. When one finishes, Kimmix dances and then resumes the next active sender's animation. `waiting` takes priority over all work activities, and `done` does not cut off another sender's `failed`. Signals without `--id` share one sender, where the latest wins.
 
@@ -48,17 +48,40 @@ Signals take priority over music, typing, rest and roaming, but not over held po
 
 The command does nothing and still exits with 0 when Kimmix is not running. An unknown name exits with 1. It uses a window message on the same desktop, with no network access. The message carries the signal and a number computed from the name, never the name itself.
 
-To connect Claude Code, merge these [hooks](https://code.claude.com/docs/en/hooks) into `~/.claude/settings.json` with the full path to your copy of the app. `PostToolUse` brings the laptop back after you approve a request. `--hook` reads the session ID that Claude Code passes to each hook, so several sessions are tracked separately.
+### Local Codex and Claude Code hooks
+
+Run Kimmix in **Automatic** with **React to signals** enabled. A hook launches the packaged executable with `--agent-hook codex` or `--agent-hook claude` and pipes the event JSON to standard input. The hook process reads the event name, tool name and identifiers, sends a numeric message to the running Windows pet and exits. It doesn't launch a pet if you closed it, save hook payloads, or approve requests. The existing `--signal NAME --hook` form still accepts a session ID from standard input.
+
+| Event | Animation |
+| --- | --- |
+| Prompt submitted, reading or other tools | Thought bubble |
+| Editing, writing or applying a patch | Live editor |
+| Shell or PowerShell tool | Welding, even for commands that don’t compile anything |
+| One active helper in a session | High-five |
+| Two or more active helpers in a session | Mini squad |
+| Permission request | Curious ears |
+| Turn ends, fails or is interrupted | Dance, reboot or clear, respectively. Only Claude Code reports the failure event here. |
+
+Tool events update the pose before and after the call. Kimmix keeps that pose until another event arrives. Both start and stop events are needed to count helpers. A session can have one or more helpers even while they call tools. Session IDs are kept separate across apps. Stale work and helper records expire after ten minutes.
+
+Register one command hook for each of `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop` and `Interrupt`. For Claude Code also include `PostToolUseFailure` and `StopFailure`. Use the absolute path of your packaged executable. For example, repeat the following event entry under the top-level `hooks` object with the event names above. Merge with existing commands and remove any older Kimmix handlers for the same events.
+
+**[Codex](https://developers.openai.com/codex/hooks/)** reads `%USERPROFILE%\.codex\hooks.json` by default. Review and trust Kimmix in **Settings → Hooks** or use `/hooks` in the CLI. If the command changes, review it again.
 
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "working", "--hook"], "async": true }] }],
-    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "working", "--hook"], "async": true }] }],
-    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "waiting", "--hook"], "async": true }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "done", "--hook"], "async": true }] }],
-    "StopFailure": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "failed", "--hook"], "async": true }] }],
-    "Interrupt": [{ "hooks": [{ "type": "command", "command": "C:/Path/To/Kimmix Desktop Pet.exe", "args": ["--signal", "clear", "--hook"] }] }]
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "C:/Pets/\"Kimmix Desktop Pet.exe\" --agent-hook codex", "timeout": 2}]}]
+  }
+}
+```
+
+**[Claude Code](https://code.claude.com/docs/en/hooks)** reads `%USERPROFILE%\.claude\settings.json` in local Code sessions, including the [desktop app](https://code.claude.com/docs/en/desktop). Its exec form passes the path and arguments separately. Open a fresh local Code session if an existing one misses the change. Local hooks don’t cover regular chats or cloud sessions.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "C:/Pets/Kimmix Desktop Pet.exe", "args": ["--agent-hook", "claude"], "timeout": 2}]}]
   }
 }
 ```
