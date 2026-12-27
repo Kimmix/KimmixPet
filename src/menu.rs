@@ -28,6 +28,19 @@ const DETAILS: [(&str, &str); 4] = [
     ("CLIMB", "Climb"),
     ("PULL_UP", "Pull up"),
 ];
+const REACTIONS: [(&str, &str); 11] = [
+    ("GAZE_LEFT", "Gaze left"),
+    ("GAZE_RIGHT", "Gaze right"),
+    ("GAZE_UP", "Gaze up"),
+    ("GAZE_DOWN", "Gaze down"),
+    ("DUCK", "Cursor duck"),
+    ("DIZZY", "Dizzy"),
+    ("WAG", "Tail wag"),
+    ("PEEK", "Sleepy peek"),
+    ("LAPTOP_DOZE", "Laptop doze"),
+    ("EMBARRASSED", "Embarrassed"),
+    ("GLITCH", "Visor glitch"),
+];
 const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_DJ", "DJ scratch"),
     ("MUSIC_CHILL", "Headphone nod"),
@@ -177,6 +190,10 @@ impl Pet {
         for (i, &(_, label)) in DETAILS.iter().enumerate() {
             item(poses, 74 + i, label, false);
         }
+        let reactions = sub(poses, "Reactions");
+        for (i, &(_, label)) in REACTIONS.iter().enumerate() {
+            item(reactions, 78 + i, label, false);
+        }
         item(root, 73, "Idle details", s.idle_details);
         for (i, &(k, l)) in MUSIC.iter().enumerate() {
             item(music, 31 + i, l, s.music == k)
@@ -284,6 +301,17 @@ impl Pet {
             74..=77 => {
                 if !self.flying {
                     self.react(DETAILS[id - 74].0);
+                }
+            }
+            78..=88 => {
+                if !self.flying {
+                    // The labels name screen sides, which mirroring swaps.
+                    let action = match REACTIONS[id - 78].0 {
+                        "GAZE_LEFT" if self.facing < 0 => "GAZE_RIGHT",
+                        "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
+                        action => action,
+                    };
+                    self.react(action);
                 }
             }
             1 => {
@@ -423,6 +451,33 @@ fn commands() {
         unsafe { p.select(id, &[]) };
         assert_eq!(serde_json::to_value(&p.settings).unwrap(), initial);
     }
+}
+
+#[test]
+fn reaction_previews_play_once_without_follow_ups() {
+    let mut p = Pet::new();
+    p.test = true;
+    p.y = p.floor_y();
+    for facing in [1, -1] {
+        p.facing = facing;
+        for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
+            unsafe { p.select(78 + i, &[]) };
+            let shown = match (tag, facing) {
+                ("GAZE_LEFT", -1) => "GAZE_RIGHT",
+                ("GAZE_RIGHT", -1) => "GAZE_LEFT",
+                _ => tag,
+            };
+            assert_eq!((p.action, p.locked), (shown, false), "{label}");
+            let (first, last) = p.clips[shown];
+            for _ in first..=last {
+                p.advance();
+            }
+            assert_eq!(p.action, "IDLE", "{label}");
+        }
+    }
+    p.flying = true;
+    unsafe { p.select(84, &[]) };
+    assert_eq!(p.action, "IDLE");
 }
 
 #[test]

@@ -17,6 +17,7 @@ mod behavior;
 mod check;
 mod connect;
 mod details;
+mod gesture;
 mod menu;
 mod mood;
 mod native;
@@ -293,7 +294,7 @@ impl Pet {
     /// Changes his pixel size around the middle of his feet and returns how far the
     /// top left corner moved.
     fn rescale(&mut self, size: f64, dpi: f64) -> (f64, f64) {
-        self.suspend_cursor_awareness();
+        self.reset_cursor_tracking();
         let (w, h) = (self.w(), self.h());
         self.settings.size = size;
         self.dpi = dpi;

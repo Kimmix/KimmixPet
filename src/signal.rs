@@ -682,6 +682,25 @@ mod tests {
     }
 
     #[test]
+    fn signals_interrupt_reactions_and_block_follow_ups() {
+        for action in ["DUCK", "DIZZY", "WAG", "PEEK", "LAPTOP_DOZE", "GLITCH"] {
+            let mut pet = pet();
+            pet.react(action);
+            pet.signal(Signal::Waiting, 1);
+            assert_eq!(run(&mut pet, 100), [action, "CURIOUS"]);
+        }
+        let mut pet = pet();
+        pet.settings.idle_details = true;
+        pet.y = pet.floor_y();
+        for x in [24.0, 34.0, 24.0] {
+            pet.now += 50;
+            pet.stroke(x, 27.0);
+        }
+        pet.signal(Signal::Working, 1);
+        assert_eq!(run(&mut pet, 5000), ["PAT", "IDLE", "LAPTOP"]);
+    }
+
+    #[test]
     fn clear_affects_only_its_sender() {
         let mut pet = pet();
         pet.signal(Signal::Working, 1);

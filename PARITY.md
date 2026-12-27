@@ -11,7 +11,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 
 ## Playback and interaction
 
-- [x] Verify all 403 frames and 34 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. DJ, Chill, Dance and the five agent activities each loop through 16 frames. Laptop repeats its last four frames. Mirror the right-facing walk when traveling left.
+- [x] Verify all 499 frames and 45 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. DJ, Chill, Dance and the five agent activities each loop through 16 frames. Laptop repeats its last four frames. Mirror the right-facing walk when traveling left.
 - [x] Match the Windows double-click interval. A single click triggers Glitch jump at once and a second click interrupts it with Dramatic flop followed by Spring up. Drag starts pickup, loops while held and uses height-matched landing frames on a very short drag. Handle lost pointer capture and restore held poses after regular landings, including one picked from the menu during the fall.
 - [x] Trigger the head-pat reaction on a horizontal pass and reversal inside the head area. Restore the previous held pose or automatic desktop or seated animation afterward. Shuffle curious ears, sneeze and visor reboot once per cycle without adjacent repeats.
 - [ ] Preserve action priorities and transitions. Active clicks and held poses take precedence over music. Music takes precedence over rest, typing and roaming. Automatic rest begins after 60 seconds without input and uses the blanket from 10 pm to 6 am local time. Manual Walk remains available with Roam disabled.
@@ -25,6 +25,9 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 ## Companion behavior
 
 - [x] Check pointer dwell, exit hysteresis, cooldown, mirror anchor, opt-out and interruption.
+- [x] Check gaze direction, mirroring, dead zone and exit without changing idle playback. Check the cursor duck and circles in both directions against slow, sideways, reversed, paused and interrupted movement, with cooldowns and opt-out.
+- [x] Check triggers, blocks, interruption and return poses for the tail wag, embarrassed recovery, sleepy peek, laptop doze and visor glitch. Previews earn no follow-up reaction.
+- [ ] Playtest gaze, duck and dizzy thresholds with a real mouse, and review the new clips in the running app at 1× and 3×.
 - [x] Check mood drift, throw streaks, pat and play events, disabling mood and compatibility with older settings.
 - [x] Check exported companion timings, blink return deadline, twitch cancellation and hidden or stale deadlines.
 - [x] Exercise Fetch on both sides, interrupted phases, work-area changes, timeout and prop styles and cleanup.

@@ -86,20 +86,16 @@ impl Renderer {
     pub unsafe fn draw(&mut self, p: &Pet) -> Result<(), String> {
         let pos = (p.x.round_ties_even() as i32, p.y.round_ties_even() as i32);
         let meter = p.action == "MUSIC_DJ" && p.settings.dj_meter;
+        let frame = p.drawn_frame();
         let mut scratch;
-        let mut source = &self.frames[p.frame];
+        let mut source = &self.frames[frame];
         if meter {
             scratch = source.clone();
             p.audio.paint(&mut scratch);
             source = &scratch;
         }
-        self.pet.draw(
-            p.hwnd,
-            pos,
-            (p.frame, p.w(), p.h(), p.facing),
-            source,
-            meter,
-        )
+        self.pet
+            .draw(p.hwnd, pos, (frame, p.w(), p.h(), p.facing), source, meter)
     }
 
     pub unsafe fn draw_ball(&mut self, p: &Pet) -> Result<(), String> {

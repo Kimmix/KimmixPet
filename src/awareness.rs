@@ -9,6 +9,18 @@ pub(crate) struct Awareness {
     attentive: bool,
     reacted: bool,
     react_after: i64,
+    /// Whether the pointer has come close enough to be followed by the visor.
+    watching: bool,
+    gaze: Option<Gaze>,
+}
+
+/// Where the visor looks, as seen on screen whichever way he faces.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum Gaze {
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -20,6 +32,40 @@ pub(crate) struct Attention {
 impl Awareness {
     pub fn attentive(&self) -> bool {
         self.attentive
+    }
+
+    pub fn gaze(&self) -> Option<Gaze> {
+        self.gaze
+    }
+
+    pub fn look_away(&mut self) {
+        self.gaze = None;
+    }
+
+    /// Keeps the sampling cadence when a sample is used for gestures alone.
+    pub fn skip(&mut self, now: i64) {
+        self.next_sample = now + SAMPLE_MS;
+    }
+
+    fn look(&mut self, dx: f64, dy: f64) {
+        let distance = dx.hypot(dy);
+        self.watching |= distance <= 1.5;
+        if !self.watching || distance <= 0.15 {
+            self.gaze = None;
+            return;
+        }
+        // The other axis has to clearly dominate, so a diagonal does not flicker.
+        let horizontal = match self.gaze {
+            Some(Gaze::Left | Gaze::Right) => dy.abs() <= 1.25 * dx.abs(),
+            Some(Gaze::Up | Gaze::Down) => dx.abs() > 1.25 * dy.abs(),
+            None => dx.abs() >= dy.abs(),
+        };
+        self.gaze = Some(match (horizontal, dx < 0.0, dy < 0.0) {
+            (true, true, _) => Gaze::Left,
+            (true, false, _) => Gaze::Right,
+            (false, _, true) => Gaze::Up,
+            (false, _, false) => Gaze::Down,
+        });
     }
 
     pub fn deadline(&self, now: i64) -> i64 {
@@ -38,6 +84,8 @@ impl Awareness {
     pub fn suspend(&mut self) {
         self.dwell_start = None;
         self.attentive = false;
+        self.watching = false;
+        self.gaze = None;
     }
 
     /// The offset is measured from the visor in displayed sprite widths.
@@ -67,6 +115,9 @@ impl Awareness {
             } else {
                 self.dwell_start = None;
             }
+        }
+        if distance_squared <= 2.0_f64.powi(2) {
+            self.look(dx, dy);
         }
         if self.attentive && dx.abs() > 0.15 {
             attention.facing = Some(dx.signum() as i32);
@@ -131,6 +182,31 @@ mod tests {
         assert_eq!(awareness.observe(8_400, None), Attention::default());
         awareness.observe(8_500, Some((1.4, 0.0)));
         assert!(awareness.observe(8_800, Some((1.4, 0.0))).curious);
+    }
+
+    #[test]
+    fn gaze_has_a_dead_zone_hysteresis_and_a_wider_exit() {
+        let mut awareness = Awareness::default();
+        for (time, offset, gaze) in [
+            (0, (1.7, 0.0), None),
+            (100, (1.4, 0.0), Some(Gaze::Right)),
+            (200, (1.9, 0.0), Some(Gaze::Right)),
+            (300, (0.1, 0.1), None),
+            (400, (-0.5, 0.4), Some(Gaze::Left)),
+            (500, (-0.5, 0.6), Some(Gaze::Left)),
+            (600, (-0.5, 0.7), Some(Gaze::Down)),
+            (700, (-0.6, 0.5), Some(Gaze::Down)),
+            (800, (-0.7, -0.5), Some(Gaze::Left)),
+            (900, (0.1, -0.9), Some(Gaze::Up)),
+            (1_000, (2.1, 0.0), None),
+            (1_100, (1.7, 0.0), None),
+        ] {
+            awareness.observe(time, Some(offset));
+            assert_eq!(awareness.gaze(), gaze, "{time}");
+        }
+        awareness.observe(1_200, Some((1.0, 0.0)));
+        awareness.observe(1_300, None);
+        assert_eq!(awareness.gaze(), None);
     }
 
     #[test]

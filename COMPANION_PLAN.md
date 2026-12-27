@@ -1,6 +1,83 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in the Windows build. E1 remains a backlog of optional extensions. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+
+## Recommended v0.7.0 scope
+
+Make Kimmix more expressive during ordinary desktop use. The table preserves the original priority order and estimates. The triggers describe the intended behavior. The built values are listed under Code integration.
+
+| Priority | Reaction | Estimated frames | Intended trigger and return |
+|---|---|---:|---|
+| 1 | Directional visor gaze | 8–16 | Look left, right, up or down at the nearby pointer. Keep breathing in sync and return to neutral when it leaves. |
+| 2 | Tail wagging | 6–8 | Wag once after a completed head pat, then resume Automatic. A preview or interrupted pat earns no extra reaction. |
+| 3 | Cursor duck | 6–8 | Duck once when the pointer rushes toward the visor, then straighten up. Ignore ordinary passes and slow approaches. |
+| 4 | Dizzy reaction | 8–12 | React after repeated circles in either direction. Recover to idle and let the gesture cool down. |
+| 5 | Sleepy peek | 6–8 | Briefly open an eye during daytime sleep and settle back into the same pose. Leave blanket sleep alone. |
+| 6 | Laptop dozing | 8–12 | Nod off during a pause after sustained typing. Wake on renewed activity and close the laptop if typing ends. |
+| 7 | Embarrassed recovery | 8–12 | After a hard landing, finish the existing flop and spring-up before reacting. Skip soft drops and deliberate double-click flops. |
+| 8 | Rare visor glitch | 4–6 | Briefly distort the display during quiet standing idle, then restore it. Keep the existing reboot and signal animations distinct. |
+| | **Original estimate** | **54–82** | **Eight reactions** |
+
+### Sprite handoff · 28 December 2026
+
+GPT-6.3 Astra Medium drew the eight reactions in Aseprite. [Companion07.aseprite](art/v0.7.0/Companion07.aseprite) is a separate editable copy. See the [playback preview](art/v0.7.0/Reactions.gif) and [native-size frame strip](art/v0.7.0/Reactions1x.png). The strip has one row per tag in the order below, with unused cells blank. The gray background is for review only.
+
+**Artwork.** The copy has 499 frames and 45 tags on the original 80 × 68 canvas. It adds 96 frames across 11 tags. The gaze variants use 40 frames because each direction preserves all ten poses of the idle loop. The other seven clips use 56 frames in total.
+
+Frame numbers below are inclusive. Aseprite starts at 1. The JSON export starts at 0. Durations are in milliseconds, in playback order.
+
+| Tag | Aseprite | JSON | Frame durations | Playback |
+|---|---:|---:|---|---|
+| `GAZE_LEFT` | 404–413 | 403–412 | 10 × 100 | Match the current idle frame |
+| `GAZE_RIGHT` | 414–423 | 413–422 | 10 × 100 | Match the current idle frame |
+| `GAZE_UP` | 424–433 | 423–432 | 10 × 100 | Match the current idle frame |
+| `GAZE_DOWN` | 434–443 | 433–442 | 10 × 100 | Match the current idle frame |
+| `DUCK` | 444–449 | 443–448 | 60, 60, 120, 100, 80, 80 | Once, then idle |
+| `DIZZY` | 450–459 | 449–458 | 10 × 100 | Once, then idle |
+| `WAG` | 460–467 | 459–466 | 8 × 90 | Once after PAT, then idle |
+| `PEEK` | 468–475 | 467–474 | 120, 100, 100, 250, 250, 100, 100, 120 | Once, then the last SIT frame if still asleep |
+| `LAPTOP_DOZE` | 476–485 | 475–484 | 150, 150, 150, 200, 250, 300, 250, 150, 100, 100 | Once, then resume typing or idle |
+| `EMBARRASSED` | 486–493 | 485–492 | 100, 100, 150, 200, 200, 150, 100, 100 | Once after STAND_D, then idle |
+| `GLITCH` | 494–499 | 493–498 | 60, 60, 60, 80, 60, 100 | Once, then idle |
+
+For gaze, select the same frame offset as IDLE and keep the existing frame deadline. Swap left and right when mirroring the sprite. Up and down stay unchanged.
+
+**Verified in Aseprite.** All 403 original frames, timings, tags, layers and cel positions match the v0.6.0 master. Gaze changes stay within the visor region. The transition checks use Aseprite frames 1 (IDLE), 24 (SIT), 65 (LAPTOP) and 79 (STAND_D). See the [3× frame strip](art/v0.7.0/Reactions3x.png) for pixel review. The 14.88-second GIF includes review pauses that are absent from the clips.
+
+### Code integration · 28 December 2026
+
+All eight reactions are wired in. The reviewed artwork is now the master and the exported assets, with 499 frames in 45 tags. No new sprites were needed.
+
+| Reaction | Setting | Trigger as built |
+|---|---|---|
+| Gaze | Notice nearby pointer | Drawn over IDLE at the same frame offset. Starts within 1.5 sprite widths, ends beyond 2, neutral within 0.15. Off while annoyed. |
+| Duck | Notice nearby pointer | Pointer closes on the head at 6 widths per second or faster from at least 1 width away. 10-second cooldown. |
+| Dizzy | Notice nearby pointer | Three full circles within 6 seconds, either direction. 20-second cooldown. |
+| Wag | Idle details | After a completed pat on the desktop floor. Skipped while annoyed or busy. |
+| Embarrassed | Idle details | After the flop and spring-up from a hard landing on the desktop floor. |
+| Peek | Idle details | Every 25–60 seconds during automatic daytime rest. |
+| Laptop doze | Idle details | One second without keys after at least 20 seconds of typing. 45-second cooldown. |
+| Glitch | Idle details | Every 3–8 minutes while standing idle with no pointer nearby. A missed one is rescheduled. |
+
+- Gestures reuse the existing 100 ms pointer sampling. They are measured from the middle of the sprite because the visor changes sides when he turns.
+- Previews are under **Animations → Reactions**.
+- Formatting, strict Clippy, 70 Rust tests, the release build, native self-test, restart, audio endpoint and the hard, soft and seated drops passed.
+- **Not verified.** Gesture thresholds with a real mouse, 1× and 3× playback in the running app, mixed-DPI displays and idle CPU cost.
+
+### Optional sprites for a later version
+
+The new standing clips do not fit the seated window pose, so these reactions are skipped on a window. Each needs matching seated art on the PERCH anchor. Suggested names, in priority order.
+
+| Tag | Frames | Notes |
+|---|---:|---|
+| `PERCH_GAZE_LEFT`, `_RIGHT`, `_UP`, `_DOWN` | 4 × 16 | Match all 16 PERCH frames, changing the visor only |
+| `PERCH_WAG` | 8 | Tail wag after a pat |
+| `PERCH_BLINK`, `PERCH_EAR_TWITCH` | 4 + 4 | Seated versions of the v0.6.0 details |
+| `PERCH_EMBARRASSED` | 8 | After a hard landing on a window |
+| `PERCH_DUCK`, `PERCH_DIZZY` | 6 + 10 | Keep the seat planted |
+| `PERCH_GLITCH` | 6 | Visor only |
+
+Additional toys and window interactions remain outside this scope.
 
 ## Integration record · 28 December 2026
 

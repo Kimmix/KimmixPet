@@ -411,7 +411,7 @@ impl Pet {
     }
 
     pub fn drop_window(&mut self) {
-        let sleeping = matches!(self.action, "SIT" | "LURK");
+        let sleeping = self.sleeping();
         self.detach(false);
         self.place();
         self.launch(0.0, 0.0, sleeping);
@@ -606,6 +606,7 @@ impl Pet {
             } else if self.physics.hard && self.settings.hard_landing && !self.locked {
                 self.suppress_keys();
                 self.play("SIT_D", 1600, 3);
+                self.remember_hard_landing();
             } else {
                 self.play("PICKUP", 0, 21);
             }

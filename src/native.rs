@@ -228,7 +228,7 @@ impl Pet {
         }
         self.hidden = scan.found;
         if self.hidden {
-            self.suspend_cursor_awareness();
+            self.reset_cursor_tracking();
             self.stop_fetch();
             self.cancel_climb();
             self.details = Default::default();

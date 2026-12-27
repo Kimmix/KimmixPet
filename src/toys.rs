@@ -44,7 +44,8 @@ impl Pet {
         {
             Some("More desktop space needed for Fetch")
         } else if self.signal_pending()
-            || !matches!(self.action, "IDLE" | "WALK" | "BLINK" | "EAR_TWITCH")
+            || !(matches!(self.action, "IDLE" | "WALK")
+                || crate::details::is_standing_one_shot(self.action))
         {
             Some("Fetch available when idle")
         } else {

@@ -4,10 +4,28 @@ use super::Pet;
 pub struct Details {
     blink: i64,
     twitch: i64,
+    glitch: i64,
+    peek: i64,
 }
 
 pub fn is_detail(action: &str) -> bool {
-    matches!(action, "BLINK" | "EAR_TWITCH")
+    matches!(action, "BLINK" | "EAR_TWITCH" | "GLITCH")
+}
+
+/// One-shots on the standing pose, which give way to anything else.
+pub fn is_standing_one_shot(action: &str) -> bool {
+    is_detail(action)
+        || matches!(
+            action,
+            "GAZE_LEFT"
+                | "GAZE_RIGHT"
+                | "GAZE_UP"
+                | "GAZE_DOWN"
+                | "DUCK"
+                | "DIZZY"
+                | "WAG"
+                | "EMBARRASSED"
+        )
 }
 
 impl Pet {
@@ -19,23 +37,59 @@ impl Pet {
         }
         let blink = self.details.blink;
         let twitch = self.details.twitch;
+        let glitch = self.details.glitch;
         if self.now >= blink {
             self.details.blink = self.now + i64::from(self.rng(12000, 30001));
         }
         if self.now >= twitch {
             self.details.twitch = self.now + i64::from(self.rng(45000, 90001));
         }
-        if self.decision - self.now < 400 {
+        if self.now >= glitch {
+            self.details.glitch = self.now + i64::from(self.rng(180_000, 480_001));
+        }
+        let left = self.decision - self.now;
+        if left < 400 {
             return false;
         }
         let due = |deadline| deadline > 0 && (0..=400).contains(&(self.now - deadline));
-        if due(twitch) {
+        // The glitch outlasts the margin above and is kept for when nobody is near.
+        let (first, last) = self.clips["GLITCH"];
+        if due(glitch)
+            && left >= self.durations[first..=last].iter().sum::<i64>()
+            && !self.watching_pointer()
+        {
+            self.play("GLITCH", 0, 0);
+        } else if due(twitch) {
             self.play("EAR_TWITCH", 0, 0);
         } else if due(blink) {
             self.play("BLINK", 0, 0);
         } else {
             return false;
         }
+        true
+    }
+
+    /// Opens an eye now and then while he holds the automatic daytime nap.
+    pub(crate) fn sleepy_peek(&mut self) -> bool {
+        if !self.settings.idle_details
+            || self.audit
+            || self.menu_open
+            || self.action != "SIT"
+            || self.until != 0
+            || self.frame != self.clips["SIT"].1
+        {
+            return false;
+        }
+        let deadline = self.details.peek;
+        let missed = deadline == 0 || self.now - deadline > 400;
+        if !missed && self.now < deadline {
+            return false;
+        }
+        self.details.peek = self.now + i64::from(self.rng(25_000, 60_001));
+        if missed {
+            return false;
+        }
+        self.play_within("PEEK", "SIT");
         true
     }
 }
@@ -70,6 +124,41 @@ mod tests {
         assert_eq!(pet.action, "PICKUP");
     }
     #[test]
+    fn glitch_waits_for_quiet_and_preserves_the_decision() {
+        let mut pet = Pet::new();
+        pet.play("IDLE", 0, 0);
+        pet.now = 1000;
+        // Too close to the next decision for the whole clip.
+        pet.decision = 1410;
+        pet.details.glitch = 1000;
+        assert!(!pet.idle_detail());
+        pet.decision = 30_000;
+        pet.details = Default::default();
+        pet.details.glitch = 1000;
+        assert!(pet.idle_detail());
+        assert_eq!(pet.action, "GLITCH");
+        assert!(pet.details.glitch >= 181_000 && pet.details.glitch <= 481_000);
+        for _ in 0..6 {
+            pet.now = pet.next;
+            pet.advance();
+        }
+        assert_eq!((pet.action, pet.decision), ("IDLE", 30_000));
+
+        for blocked in 0..3 {
+            pet.details = Default::default();
+            pet.details.glitch = pet.now;
+            match blocked {
+                0 => pet.settings.idle_details = false,
+                1 => pet.now += 401,
+                _ => pet.menu_open = true,
+            }
+            assert!(!pet.idle_detail());
+            pet.settings.idle_details = true;
+            pet.menu_open = false;
+        }
+    }
+
+    #[test]
     fn old_preferences_load_and_new_switches_round_trip() {
         let mut settings =
             crate::Settings::parse(br#"{"Size":2,"Roam":false,"Signals":false}"#).unwrap();
@@ -92,6 +181,21 @@ mod tests {
             ("BALL", &[100]),
             ("CLIMB", &[100; 6]),
             ("PULL_UP", &[100, 100, 120, 100, 100]),
+            ("IDLE", &[100; 10]),
+            ("GAZE_LEFT", &[100; 10]),
+            ("GAZE_RIGHT", &[100; 10]),
+            ("GAZE_UP", &[100; 10]),
+            ("GAZE_DOWN", &[100; 10]),
+            ("DUCK", &[60, 60, 120, 100, 80, 80]),
+            ("DIZZY", &[100; 10]),
+            ("WAG", &[90; 8]),
+            ("PEEK", &[120, 100, 100, 250, 250, 100, 100, 120]),
+            (
+                "LAPTOP_DOZE",
+                &[150, 150, 150, 200, 250, 300, 250, 150, 100, 100],
+            ),
+            ("EMBARRASSED", &[100, 100, 150, 200, 200, 150, 100, 100]),
+            ("GLITCH", &[60, 60, 60, 80, 60, 100]),
         ] {
             let (start, end) = p.clips[name];
             assert_eq!(&p.durations[start..=end], durations);
