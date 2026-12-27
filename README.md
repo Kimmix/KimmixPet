@@ -50,6 +50,12 @@ The command does nothing and still exits with 0 when Kimmix is not running. An u
 
 ### Local Codex and Claude Code hooks
 
+Right-click Kimmix, open **Connect coding agents** and choose **Claude Code** or **Codex**. A check mark means that every event below reaches the copy of Kimmix you are running. Choose it again to disconnect. If you move the file, connect again to update its location.
+
+- Connecting adds Kimmix's own hooks, replaces those of older copies and turns on **React to signals**. Your other hooks and settings stay as they are. The previous version of the file is kept next to it as `settings.before-kimmix.json` or `hooks.before-kimmix.json`. A file that isn't valid JSON is left unchanged.
+- **Codex needs one more step.** It skips new or changed hooks until you review and trust them in **Settings → Hooks** or with `/hooks` in the CLI.
+- An agent shows as not found until its settings folder exists. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected.
+
 Run Kimmix in **Automatic** with **React to signals** enabled. A hook launches the packaged executable with `--agent-hook codex` or `--agent-hook claude` and pipes the event JSON to standard input. The hook process reads the event name, tool name and identifiers, sends a numeric message to the running Windows pet and exits. It doesn't launch a pet if you closed it, save hook payloads, or approve requests. The existing `--signal NAME --hook` form still accepts a session ID from standard input.
 
 | Event | Animation |
@@ -64,7 +70,7 @@ Run Kimmix in **Automatic** with **React to signals** enabled. A hook launches t
 
 Tool events update the pose before and after the call. Kimmix keeps that pose until another event arrives. Both start and stop events are needed to count helpers. A session can have one or more helpers even while they call tools. Session IDs are kept separate across apps. Stale work and helper records expire after ten minutes.
 
-Register one command hook for each of `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop` and `Interrupt`. For Claude Code also include `PostToolUseFailure` and `StopFailure`. Use the absolute path of your packaged executable. For example, repeat the following event entry under the top-level `hooks` object with the event names above. Merge with existing commands and remove any older Kimmix handlers for the same events.
+To set up the hooks by hand instead, register one command hook for each of `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop` and `Interrupt`. For Claude Code also include `PostToolUseFailure` and `StopFailure`. Use the absolute path of your packaged executable. For example, repeat the following event entry under the top-level `hooks` object with the event names above. Merge with existing commands and remove any older Kimmix handlers for the same events.
 
 **[Codex](https://developers.openai.com/codex/hooks/)** reads `%USERPROFILE%\.codex\hooks.json` by default. Review and trust Kimmix in **Settings → Hooks** or use `/hooks` in the CLI. If the command changes, review it again.
 

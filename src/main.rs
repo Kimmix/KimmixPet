@@ -14,6 +14,7 @@ mod audio;
 mod audit;
 mod behavior;
 mod check;
+mod connect;
 mod menu;
 mod native;
 mod physics;

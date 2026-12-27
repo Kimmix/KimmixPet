@@ -48,7 +48,7 @@ Example coding brief for a hypothetical blink feature
 ## Rust app changes and verification
 
 - Use PowerShell from the repository root so Cargo reads `.cargo/config.toml`. Use stable Rust for Windows x64 MSVC, Visual C++ build tools and a Windows SDK. Keep generated files in `target/` and `dist/` out of source edits.
-- Start in `src/main.rs` for shared state and settings, `behavior.rs` for playback and interactions, `physics.rs` for movement and perching, `native.rs` for Windows events and fullscreen handling, `menu.rs` for commands, `signal.rs` for `--signal` reactions, `startup.rs` for Start with Windows, and `render.rs` for sprite drawing. Audio lives in `src/audio.rs` and `src/audio/`. See `src/check.rs` and the feature modules for checks.
+- Start in `src/main.rs` for shared state and settings, `behavior.rs` for playback and interactions, `physics.rs` for movement and perching, `native.rs` for Windows events and fullscreen handling, `menu.rs` for commands, `signal.rs` for `--signal` reactions, `connect.rs` for Connect coding agents, `startup.rs` for Start with Windows, and `render.rs` for sprite drawing. Audio lives in `src/audio.rs` and `src/audio/`. See `src/check.rs` and the feature modules for checks.
 - Preserve manual poses, Automatic mode and the user's preferences. The app saves preferences to `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Keep keyboard detection limited to activity notifications. Analyze audio locally in memory. Never log typed keys or save captured audio.
 - For code or embedded asset changes, run these checks before packaging. For documentation-only edits, verify affected paths and commands without rebuilding.
 

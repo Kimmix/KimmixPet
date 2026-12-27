@@ -187,6 +187,18 @@ impl Pet {
         }
         let startup = !self.test && !self.audit && startup::enabled(startup::NAME);
         item(root, 56, "Start with Windows", startup);
+        let agents = sub(root, "Connect coding agents");
+        for (i, agent) in connect::AGENTS.iter().enumerate() {
+            let state = if self.test || self.audit {
+                None
+            } else {
+                agent.state()
+            };
+            match state {
+                Some(on) => item(agents, 57 + i, agent.name, on),
+                None => item(agents, 0, &format!("{} (not found)", agent.name), false),
+            }
+        }
         AppendMenuW(root, MF_SEPARATOR, 0, null_mut());
         item(root, 60, "Bring home", false);
         item(root, 61, "Restart Kimmix", false);
@@ -206,6 +218,32 @@ impl Pet {
                 )
             }
         }
+    }
+    fn toggle_agent(&mut self, agent: &connect::Agent) {
+        if self.test || self.audit {
+            return;
+        }
+        let on = agent.state() != Some(true);
+        let (text, icon) = match agent.set(on) {
+            Ok(_) if !on => return,
+            Ok(note) => {
+                self.settings.signals = true;
+                (note, MB_ICONINFORMATION)
+            }
+            Err(error) => (
+                format!("{error}\n\nKimmix did not change it."),
+                MB_ICONWARNING,
+            ),
+        };
+        // A separate thread keeps him moving while the message is open.
+        std::thread::spawn(move || unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide(&text).as_ptr(),
+                windows_sys::w!("Kimmix"),
+                icon | MB_SETFOREGROUND,
+            )
+        });
     }
     unsafe fn select(&mut self, id: usize, windows: &[(HWND, String)]) {
         let s = &mut self.settings;
@@ -263,6 +301,7 @@ impl Pet {
                 self.signals = Default::default();
             }
             56 => self.toggle_startup(),
+            57..=58 => self.toggle_agent(&connect::AGENTS[id - 57]),
             60 => self.home(),
             61 | 62 => {
                 self.restart = id == 61;
