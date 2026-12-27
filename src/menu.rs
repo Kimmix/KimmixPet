@@ -22,6 +22,12 @@ const POSES: [(&str, &str); 20] = [
     ("STARTLE", "Startled wake-up"),
     ("EDGE", "Edge hesitation"),
 ];
+const DETAILS: [(&str, &str); 4] = [
+    ("BLINK", "Blink"),
+    ("EAR_TWITCH", "Ear twitch"),
+    ("CLIMB", "Climb"),
+    ("PULL_UP", "Pull up"),
+];
 const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_DJ", "DJ scratch"),
     ("MUSIC_CHILL", "Headphone nod"),
@@ -97,6 +103,8 @@ impl Pet {
         if self.pressed {
             return;
         }
+        self.stop_fetch();
+        self.clear_climb();
         self.flying = false;
         self.detach(false);
         let pt = cursor();
@@ -122,6 +130,14 @@ impl Pet {
         let s = &self.settings;
         let root = CreatePopupMenu();
         item(root, 1, "Automatic", !self.locked);
+        let play = sub(root, "Play");
+        if self.fetch.is_some() {
+            item(play, 71, "Stop Play", false);
+        } else if let Some(reason) = self.fetch_blocker() {
+            item(play, 0, reason, false);
+        } else {
+            item(play, 70, "Fetch", false);
+        }
         let perch = sub(root, "Perch on window");
         if self.perched() {
             item(perch, 2, "Return to desktop", false)
@@ -147,6 +163,7 @@ impl Pet {
         {
             item(physics, 10 + i, name, on)
         }
+        item(physics, 72, "Climb window sides", s.window_climbing);
         let strength = sub(physics, "Gravity strength");
         for (i, l) in LEVELS.iter().enumerate() {
             item(strength, 20 + i, l, s.gravity_level == *l)
@@ -157,6 +174,10 @@ impl Pet {
         for (i, &(k, l)) in POSES.iter().chain(&MUSIC).chain(&AGENT_POSES).enumerate() {
             item(poses, 100 + i, l, self.locked && self.action == k)
         }
+        for (i, &(_, label)) in DETAILS.iter().enumerate() {
+            item(poses, 74 + i, label, false);
+        }
+        item(root, 73, "Idle details", s.idle_details);
         for (i, &(k, l)) in MUSIC.iter().enumerate() {
             item(music, 31 + i, l, s.music == k)
         }
@@ -185,6 +206,8 @@ impl Pet {
         {
             item(root, 50 + i, name, on)
         }
+        item(root, 63, "Notice nearby pointer", s.cursor_awareness);
+        item(root, 64, "React to recent play and pats", s.mood);
         let startup = !self.test && !self.audit && startup::enabled(startup::NAME);
         item(root, 56, "Start with Windows", startup);
         let agents = sub(root, "Connect coding agents");
@@ -246,8 +269,23 @@ impl Pet {
         });
     }
     unsafe fn select(&mut self, id: usize, windows: &[(HWND, String)]) {
+        if id != 0 && !matches!(id, 70 | 71) {
+            self.stop_fetch();
+        }
         let s = &mut self.settings;
         match id {
+            70 => self.start_fetch(),
+            71 => self.stop_fetch(),
+            72 => s.window_climbing = !s.window_climbing,
+            73 => {
+                s.idle_details = !s.idle_details;
+                self.details = Default::default();
+            }
+            74..=77 => {
+                if !self.flying {
+                    self.react(DETAILS[id - 74].0);
+                }
+            }
             1 => {
                 self.signals = Default::default();
                 if self.flying {
@@ -307,6 +345,8 @@ impl Pet {
                 self.restart = id == 61;
                 self.quit = true
             }
+            63 => self.toggle_cursor_awareness(),
+            64 => self.toggle_mood(),
             100..=109 => {
                 let key = POSES[id - 100].0;
                 let held = !matches!(key, "JUMP" | "STAND" | "STAND_D");
@@ -374,7 +414,9 @@ fn commands() {
         p.select(30, &[])
     };
     assert!(!p.locked && p.settings.music == "Off");
-    for id in [10, 11, 12, 13, 14, 15, 38, 39, 50, 51, 52, 53, 55] {
+    for id in [
+        10, 11, 12, 13, 14, 15, 38, 39, 50, 51, 52, 53, 55, 63, 64, 72, 73,
+    ] {
         let initial = serde_json::to_value(&p.settings).unwrap();
         unsafe { p.select(id, &[]) };
         assert_ne!(serde_json::to_value(&p.settings).unwrap(), initial);

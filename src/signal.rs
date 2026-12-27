@@ -393,6 +393,10 @@ impl Pet {
         Some(entry.effective_signal().action())
     }
 
+    pub fn signal_pending(&self) -> bool {
+        self.signals.current().is_some()
+    }
+
     pub fn signal_loops(&self) -> bool {
         self.signals
             .current()
@@ -443,6 +447,8 @@ mod tests {
         pet.settings.gravity = false;
         pet.settings.sleep = false;
         pet.settings.roam = false;
+        // This fixture records only transitions caused by signals.
+        pet.settings.idle_details = false;
         pet.play("IDLE", 0, 0);
         pet
     }

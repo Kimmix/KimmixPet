@@ -1,5 +1,12 @@
-use crate::Pet;
+use crate::{
+    Pet,
+    awareness::Awareness,
+    mood::{Event, IdleChoice, Mood},
+    native,
+};
+use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
+use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, GetLastInputInfo, LASTINPUTINFO,
@@ -21,6 +28,10 @@ fn is_agent_activity(action: &str) -> bool {
 
 #[derive(Default)]
 pub struct Behavior {
+    awareness: Awareness,
+    cursor_reaction: bool,
+    mood: Mood,
+    pat_pending: bool,
     idle_actions: Vec<&'static str>,
     previous_idle: &'static str,
     last_stroke: Option<i64>,
@@ -54,6 +65,12 @@ impl Pet {
     }
 
     pub fn play(&mut self, mut action: &'static str, duration: i64, start_frame: usize) {
+        self.suspend_cursor_awareness();
+        if !matches!(action, "WALK" | "IDLE") {
+            self.fetch = None;
+        }
+        self.behavior.cursor_reaction = false;
+        self.behavior.pat_pending = false;
         self.edge_jump = false;
         if action == "WALK" && self.perched() && !self.physics_enabled() {
             self.detach(true);
@@ -100,9 +117,18 @@ impl Pet {
             return;
         }
         match self.action {
+            "CLIMB" if self.climbing() => self.show_frame(first),
+            action if crate::details::is_detail(action) => {
+                let deadline = self.decision;
+                self.play("IDLE", 0, 0);
+                self.decision = deadline;
+            }
             "EDGE" if self.edge_jump && self.perched() => self.hop(),
             "FALL" | "PANIC" | "DOZE" if self.flying => self.show_frame(first),
             "PAT" | "PICKUP" => {
+                if self.action == "PAT" && self.behavior.pat_pending {
+                    self.mood_event(Event::PatCompleted);
+                }
                 let action = if self.locked {
                     self.return_pose
                 } else {
@@ -126,11 +152,20 @@ impl Pet {
             return 100;
         }
         let mut deadline = self.next;
+        if self.fetch.is_some() && !self.menu_open {
+            deadline = deadline.min(self.last_tick + 16);
+        }
+        if self.climbing() {
+            deadline = deadline.min(self.last_tick + 33);
+        }
         if self.action == "WALK" {
             deadline = deadline.min(self.last_tick + 40);
         }
         if self.until != 0 {
             deadline = deadline.min(self.until);
+        }
+        if self.cursor_eligible() && !self.test && !self.audit {
+            deadline = deadline.min(self.behavior.awareness.deadline(self.now));
         }
         let mut delay = (deadline - self.now).clamp(1, 350);
         if !self.pressed {
@@ -151,9 +186,11 @@ impl Pet {
     }
 
     pub fn menu_opened(&mut self) {
+        self.cancel_climb();
         self.menu_open = true;
+        self.suspend_cursor_awareness();
         // He does not walk away from his own menu.
-        if !self.locked && self.action == "WALK" {
+        if !self.locked && self.action == "WALK" && self.fetch.is_none() {
             self.play("IDLE", 0, 0);
         }
     }
@@ -171,6 +208,7 @@ impl Pet {
         let elapsed = (self.now - self.last_tick).clamp(0, 75);
         self.last_tick = self.now;
         if self.hidden {
+            self.suspend_cursor_awareness();
             return;
         }
         if self.menu_open {
@@ -183,6 +221,18 @@ impl Pet {
             return;
         }
 
+        if self.climbing() {
+            if self.signal_pending()
+                || self.typing()
+                || (self.music_playing && is_music(&self.settings.music))
+                || (self.settings.sleep && self.now >= self.awake_until && inactive_for_a_minute())
+            {
+                self.cancel_climb();
+            } else {
+                self.tick_climb(elapsed);
+            }
+            return;
+        }
         if self.perched() {
             self.follow_window();
         }
@@ -201,7 +251,16 @@ impl Pet {
             self.fly(elapsed);
             return;
         }
-        if !self.locked && self.tick_automatic() {
+        if !self.locked && self.tick_automatic(inactive_ms) {
+            return;
+        }
+
+        if self.fetch.is_some() {
+            if !self.menu_open {
+                self.tick_fetch(elapsed);
+            } else if self.now >= self.next {
+                self.advance();
+            }
             return;
         }
 
@@ -231,7 +290,10 @@ impl Pet {
         }
     }
 
-    fn tick_automatic(&mut self) -> bool {
+    fn tick_automatic(&mut self, quiet_time: impl FnOnce() -> i64) -> bool {
+        self.behavior
+            .mood
+            .update(self.now, self.settings.mood, None);
         if self.until != 0 && self.now >= self.until {
             let action = match self.action {
                 "SIT" => "STAND",
@@ -247,8 +309,10 @@ impl Pet {
             "IDLE" | "PERCH" | "WALK" | "BOX" | "LAPTOP" | "SIT" | "LURK"
         ) || is_music(self.action)
             || IDLE_ACTIONS.contains(&self.action)
+            || crate::details::is_detail(self.action)
             || agent_activity;
         if interruptible && let Some(action) = self.signal_action() {
+            self.behavior.cursor_reaction = false;
             if self.action != action {
                 self.play(action, 0, 0);
             }
@@ -271,11 +335,19 @@ impl Pet {
         }
 
         let typing = self.typing();
+        let rest_enabled = self.now >= self.awake_until && self.settings.sleep;
+        let decision_due =
+            !self.menu_open && matches!(self.action, "PERCH" | "IDLE") && self.now >= self.decision;
+        let quiet_ms = if music.is_none() && (rest_enabled || decision_due && self.settings.mood) {
+            quiet_time()
+        } else {
+            0
+        };
         if let Some(action) = music {
             if self.action != action {
                 self.play(action, 0, 0);
             }
-        } else if self.now >= self.awake_until && self.settings.sleep && inactive_for_a_minute() {
+        } else if rest_enabled && quiet_ms >= 60_000 {
             let mut local = SYSTEMTIME::default();
             // SAFETY: local is initialized writable storage for the Win32 result.
             unsafe { GetLocalTime(&mut local) };
@@ -293,34 +365,186 @@ impl Pet {
             self.play("LAPTOP", 0, 0);
         } else if !typing && (matches!(self.action, "LAPTOP" | "LURK") || agent_activity) {
             self.play("IDLE", 0, 0);
-        } else if matches!(self.action, "PERCH" | "IDLE") && self.now >= self.decision {
-            if self.can_window_jump()
-                && (self.perched() || self.rng(0, 3) == 0)
-                && self.try_window_jump()
-            {
-                return true;
-            }
-            if self.action == "PERCH" {
-                if self.physics_enabled() && self.settings.roam {
-                    let duration = i64::from(self.rng(4500, 10500));
-                    self.play("WALK", duration, 0);
-                }
-            } else {
-                match self.rng(0, 10) {
-                    0 => self.play("BOX", 4200, 0),
-                    1 => self.play("SIT", 5000, 0),
-                    6..=9 if self.settings.roam => {
-                        let duration = i64::from(self.rng(2800, 6200));
-                        self.play("WALK", duration, 0);
-                    }
-                    _ => {
-                        let action = self.next_idle_action();
-                        self.play(action, 0, 0);
-                    }
-                }
-            }
+        } else if self.fetch.is_some() {
+            return false;
+        } else if self.sample_cursor_attention() || self.idle_detail() {
+            return true;
+        } else if decision_due {
+            return self.decide_idle(quiet_ms);
         }
         false
+    }
+
+    fn decide_idle(&mut self, quiet_ms: i64) -> bool {
+        let perched = self.action == "PERCH";
+        let choice = if perched {
+            if self.settings.mood && self.behavior.mood.annoyed()
+                || !self.physics_enabled()
+                || !self.settings.roam
+            {
+                IdleChoice::Stay
+            } else {
+                IdleChoice::Walk
+            }
+        } else {
+            let draw = self.rng(0, 10);
+            self.behavior.mood.idle_choice(
+                self.settings.mood,
+                self.settings.roam,
+                self.behavior.awareness.attentive(),
+                quiet_ms,
+                draw,
+            )
+        };
+        if choice == IdleChoice::Stay {
+            self.decision = self.now + i64::from(self.rng(3500, 9000));
+            return false;
+        }
+
+        let jump_chance = if self.settings.mood && self.behavior.mood.energetic() {
+            2
+        } else {
+            3
+        };
+        if self.settings.window_climbing && self.rng(0, 3) == 0 && self.try_window_climb()
+            || self.can_window_jump()
+                && (perched || self.rng(0, jump_chance) == 0)
+                && self.try_window_jump()
+        {
+            return true;
+        }
+        match choice {
+            IdleChoice::Box => self.play("BOX", 4200, 0),
+            IdleChoice::Sit => self.play("SIT", 5000, 0),
+            IdleChoice::Walk => {
+                let duration = if perched {
+                    self.rng(4500, 10500)
+                } else {
+                    self.rng(2800, 6200)
+                };
+                self.play("WALK", i64::from(duration), 0);
+            }
+            IdleChoice::Shuffle => {
+                let action = self.next_idle_action();
+                self.play(action, 0, 0);
+            }
+            IdleChoice::Stay => unreachable!(),
+        }
+        false
+    }
+
+    pub(crate) fn toggle_mood(&mut self) {
+        self.settings.mood = !self.settings.mood;
+        self.behavior.mood = Mood::default();
+    }
+
+    fn mood_event(&mut self, event: Event) {
+        self.behavior
+            .mood
+            .update(self.now, self.settings.mood, Some(event));
+    }
+
+    pub(crate) fn completed_play(&mut self) {
+        self.mood_event(Event::PlayCompleted);
+    }
+
+    pub(crate) fn hard_landing_mood(&mut self) {
+        self.mood_event(Event::HardLanding);
+    }
+
+    pub(crate) fn suspend_cursor_awareness(&mut self) {
+        self.behavior.awareness.suspend();
+    }
+
+    pub(crate) fn toggle_cursor_awareness(&mut self) {
+        self.settings.cursor_awareness = !self.settings.cursor_awareness;
+        self.suspend_cursor_awareness();
+        if !self.settings.cursor_awareness && self.behavior.cursor_reaction {
+            self.play("IDLE", 0, 0);
+        }
+    }
+
+    fn cursor_eligible(&self) -> bool {
+        self.settings.cursor_awareness
+            && self.action == "IDLE"
+            && self.fetch.is_none()
+            && !self.perched()
+            && !self.locked
+            && !self.hidden
+            && !self.menu_open
+            && !self.pressed
+            && !self.drag
+            && !self.flying
+            && !self.landing
+    }
+
+    fn sample_cursor_attention(&mut self) -> bool {
+        if !self.cursor_eligible()
+            || self.test
+            || self.audit
+            || !self.behavior.awareness.due(self.now)
+        {
+            return false;
+        }
+        let pt = native::cursor();
+        let center = POINT {
+            x: self.x.round_ties_even() as i32 + self.w() / 2,
+            y: self.y.round_ties_even() as i32 + self.h() / 2,
+        };
+        let same_display = unsafe {
+            let display = MonitorFromPoint(center, MONITOR_DEFAULTTONULL);
+            !display.is_null() && display == MonitorFromPoint(pt, MONITOR_DEFAULTTONULL)
+        };
+        self.observe_cursor(same_display.then_some(pt))
+    }
+
+    fn cursor_offset(&self, point: POINT) -> (f64, f64) {
+        let width = f64::from(self.w());
+        let visor_x = if self.facing < 0 { 44.5 } else { 35.5 };
+        let x = f64::from(point.x) - self.x.round_ties_even() - visor_x * width / 80.0;
+        let y = f64::from(point.y) - self.y.round_ties_even() - 28.0 * f64::from(self.h()) / 68.0;
+        (x / width, y / width)
+    }
+
+    fn observe_cursor(&mut self, point: Option<POINT>) -> bool {
+        if !self.cursor_eligible() {
+            self.suspend_cursor_awareness();
+            return false;
+        }
+        let offset = point.map(|point| self.cursor_offset(point));
+        let attention = self.behavior.awareness.observe(self.now, offset);
+        let annoyed = self.settings.mood && self.behavior.mood.annoyed();
+        if let Some(facing) = attention.facing {
+            self.face_cursor(if annoyed { -facing } else { facing });
+        }
+        if attention.curious && !annoyed {
+            self.play("CURIOUS", 0, 0);
+            self.behavior.cursor_reaction = true;
+            return true;
+        }
+        false
+    }
+
+    fn face_cursor(&mut self, facing: i32) {
+        if facing == self.facing
+            || self
+                .behavior
+                .last_stroke
+                .is_some_and(|last| self.now - last <= 450)
+        {
+            return;
+        }
+        // The standing idle and curious feet occupy pixels 35 through 47 on the
+        // bottom row. Compute the corresponding displayed edges using the same
+        // nearest-neighbor sample centers as the renderer.
+        let w = self.w();
+        let edge = |source| (w * source + 39) / 80;
+        let offset = edge(35) + edge(48) - w;
+        let x = self.x.round_ties_even() + f64::from(-facing * offset);
+        if x >= f64::from(self.bounds.left) && x + f64::from(w) <= f64::from(self.bounds.right) {
+            self.x = x;
+            self.facing = facing;
+        }
     }
 
     fn next_idle_action(&mut self) -> &'static str {
@@ -408,6 +632,7 @@ impl Pet {
             || !(18.0..=38.0).contains(&y)
             || !(matches!(self.action, "IDLE" | "PERCH" | "WALK" | "LAPTOP")
                 || is_agent_activity(self.action)
+                || crate::details::is_detail(self.action)
                 || IDLE_ACTIONS.contains(&self.action)
                 || is_music(self.action))
         {
@@ -436,8 +661,13 @@ impl Pet {
             return;
         }
         self.reset_stroke();
+        if self.climbing() {
+            // Only the floor-level approach uses a pat-compatible pose.
+            self.clear_climb();
+        }
         self.return_pose = if self.locked { self.action } else { "IDLE" };
         self.play("PAT", 0, 0);
+        self.behavior.pat_pending = true;
     }
 
     pub fn press(&mut self, x: i32, y: i32) {
@@ -445,6 +675,8 @@ impl Pet {
             return;
         }
         self.reset_stroke();
+        self.suspend_cursor_awareness();
+        self.stop_fetch();
         self.pressed = true;
         self.drag = false;
         self.behavior.second_click = self.double_until != 0 && self.now <= self.double_until;
@@ -490,8 +722,11 @@ impl Pet {
             let (dx, dy) = self.drag_offset(x, y);
             self.x = self.behavior.origin.0 + dx;
             self.y = self.behavior.origin.1 + dy;
-            self.end_pickup(x, y);
+            if self.end_pickup(x, y) {
+                self.mood_event(Event::ThrowReleased);
+            }
         } else if !self.flying {
+            self.clear_climb();
             self.acknowledge_signal();
             if self.behavior.second_click {
                 self.react("SIT_D");
@@ -524,7 +759,10 @@ impl Pet {
             self.return_pose = self.action;
         }
         self.flying = false;
-        if self.perched() {
+        if let Some((x, y)) = self.climb_desktop_position() {
+            self.clear_climb();
+            (self.pickup_desk_x, self.pickup_desk_y) = (x, y);
+        } else if self.perched() {
             self.pickup_desk_x = self.desk_x;
             self.pickup_desk_y = self.desk_y;
             self.detach(false);
@@ -538,7 +776,8 @@ impl Pet {
         self.show_frame(self.clips["PICKUP"].0 + 3);
     }
 
-    pub fn end_pickup(&mut self, x: i32, y: i32) {
+    /// Returns whether release velocity launched a throw rather than a drop.
+    pub fn end_pickup(&mut self, x: i32, y: i32) -> bool {
         self.drag = false;
         self.protect_landing();
         if self.physics_enabled() {
@@ -549,7 +788,7 @@ impl Pet {
             }
             if !self.perched() && (self.y < self.floor_y() || (vx, vy) != (0.0, 0.0)) {
                 self.launch(vx, vy, false);
-                return;
+                return (vx, vy) != (0.0, 0.0);
             }
         } else if !self.test && !self.audit {
             self.snap_to_window(x, y);
@@ -567,6 +806,7 @@ impl Pet {
         };
         self.next = 0;
         self.show_frame(first + landing);
+        false
     }
 
     /// Holds one key down and returns each animation seen.
@@ -595,9 +835,12 @@ impl Pet {
         pet.settings.sleep = false;
         pet.settings.roam = false;
         pet.behavior.repeat_gap = 33;
+        // This fixture asserts exact keyboard transitions across simulated idle time.
+        // Blink and twitch deadlines are exercised separately in details.rs.
+        pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 383 && pet.clips.len() == 29,
+            pet.durations.len() == 403 && pet.clips.len() == 34,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
@@ -839,14 +1082,20 @@ impl Pet {
 }
 
 fn inactive_for_a_minute() -> bool {
+    inactive_ms() >= 60_000
+}
+
+fn inactive_ms() -> i64 {
     let mut input = LASTINPUTINFO {
         cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
     };
     // SAFETY: input is initialized writable storage and advertises its correct size.
     unsafe {
-        GetLastInputInfo(&mut input) != 0
-            && (GetTickCount64() as u32).wrapping_sub(input.dwTime) >= 60_000
+        if GetLastInputInfo(&mut input) == 0 {
+            return 0;
+        }
+        i64::from((GetTickCount64() as u32).wrapping_sub(input.dwTime))
     }
 }
 
@@ -911,4 +1160,162 @@ fn menu_keeps_him_animated_in_place() {
         pet.tick();
     }
     assert!(pet.menu_open && !pet.flying && pet.y == pet.floor_y());
+}
+
+#[cfg(test)]
+fn cursor_test_pet() -> Pet {
+    let mut pet = Pet::new();
+    pet.test = true;
+    pet.bounds = windows_sys::Win32::Foundation::RECT {
+        left: -1920,
+        top: -320,
+        right: 0,
+        bottom: 760,
+    };
+    (pet.x, pet.y) = (-1100.0, -155.0);
+    pet
+}
+
+#[test]
+fn nearby_pointer_turns_without_shifting_feet_at_either_dpi() {
+    let mut pet = cursor_test_pet();
+    pet.settings.size = 1.25;
+    for dpi in [1., 1.75] {
+        pet.rescale(pet.settings.size, dpi);
+        let width = pet.w();
+        let (start_x, start_y) = (pet.x, pet.y);
+        let pt = POINT {
+            x: pet.x as i32 - width / 2,
+            y: pet.y as i32 + pet.h() / 2,
+        };
+        assert!((-1.0..-0.8).contains(&pet.cursor_offset(pt).0));
+        let feet = |pet: &Pet| {
+            let row = (0..width).filter(|&x| {
+                let source = (2 * x + 1) * 80 / (2 * width);
+                let source = if pet.facing < 0 { 79 - source } else { source };
+                (35..48).contains(&source)
+            });
+            row.map(|x| x + pet.x as i32).sum::<i32>()
+        };
+        let feet_before = feet(&pet);
+        pet.face_cursor(-1);
+        assert_eq!(pet.facing, -1);
+        assert_eq!(feet(&pet), feet_before);
+        pet.face_cursor(1);
+        assert_eq!((pet.facing, pet.x, pet.y), (1, start_x, start_y));
+    }
+    pet.x = f64::from(pet.bounds.right - pet.w());
+    pet.face_cursor(-1);
+    assert_eq!(pet.facing, 1);
+}
+
+#[test]
+fn cursor_reaction_yields_to_pat_and_stationary_pointer_allows_rest() {
+    let mut pet = cursor_test_pet();
+    let pt = POINT { x: -1000, y: -70 };
+    assert!(!pet.observe_cursor(Some(pt)));
+    pet.now = 300;
+    assert!(pet.observe_cursor(Some(pt)));
+    assert_eq!(pet.action, "CURIOUS");
+    let wake_deadline = pet.awake_until;
+
+    for x in [24.0, 34.0, 24.0] {
+        pet.now += 50;
+        pet.stroke(x, 27.0);
+    }
+    assert_eq!(pet.action, "PAT");
+    pet.frame = pet.clips["PAT"].1;
+    pet.advance();
+    assert_eq!(pet.action, "IDLE");
+
+    pet.now = 60_000;
+    assert!(!pet.observe_cursor(Some(pt)));
+    pet.now += 300;
+    assert!(!pet.observe_cursor(Some(pt)));
+    assert_eq!(pet.awake_until, wake_deadline);
+    pet.tick_automatic(|| 60_000);
+    assert!(matches!(pet.action, "SIT" | "LURK"));
+}
+
+#[test]
+fn disabled_awareness_clears_dwell_and_stops_its_reaction() {
+    let mut pet = cursor_test_pet();
+    let pt = POINT { x: -1000, y: -70 };
+    assert!(!pet.observe_cursor(Some(pt)));
+    pet.toggle_cursor_awareness();
+    pet.now = 300;
+    assert!(!pet.observe_cursor(Some(pt)));
+    assert_eq!(pet.action, "IDLE");
+    pet.toggle_cursor_awareness();
+    assert!(!pet.observe_cursor(Some(pt)));
+    pet.now += 300;
+    assert!(pet.observe_cursor(Some(pt)));
+    pet.toggle_cursor_awareness();
+    assert_eq!(pet.action, "IDLE");
+}
+
+#[test]
+fn mood_credits_completed_pats_and_play_only_while_enabled() {
+    let mut pet = cursor_test_pet();
+    let likes_company =
+        |pet: &Pet| pet.behavior.mood.idle_choice(true, true, true, 0, 8) == IdleChoice::Stay;
+    // A preview and an interrupted gesture do not count as completed pats.
+    pet.react("PAT");
+    pet.frame = pet.clips["PAT"].1;
+    pet.advance();
+    for (time, complete) in [(1_000, false), (7_000, true), (13_000, true)] {
+        pet.now = time;
+        for x in [24.0, 34.0, 24.0] {
+            pet.now += 50;
+            pet.stroke(x, 27.0);
+        }
+        assert_eq!(pet.action, "PAT");
+        assert!(!likes_company(&pet));
+        if complete {
+            pet.frame = pet.clips["PAT"].1;
+            pet.advance();
+        } else {
+            pet.play("IDLE", 0, 0);
+        }
+    }
+    assert!(likes_company(&pet));
+    pet.completed_play();
+    assert!(pet.behavior.mood.energetic());
+    pet.toggle_mood();
+    pet.completed_play();
+    assert!(!likes_company(&pet) && !pet.behavior.mood.energetic());
+}
+
+#[test]
+fn energetic_idle_does_not_roam_when_disabled_and_annoyance_yields_to_input() {
+    let mut pet = cursor_test_pet();
+    pet.settings.roam = false;
+    pet.settings.window_climbing = true;
+    pet.completed_play();
+    for seed in 0..20 {
+        pet.seed = seed;
+        pet.play("IDLE", 0, 0);
+        let x = pet.x;
+        assert!(!pet.decide_idle(30_000));
+        assert_ne!(pet.action, "WALK");
+        assert_eq!(pet.x, x);
+    }
+    for time in [0, 1_500, 3_000] {
+        pet.now = time;
+        pet.mood_event(Event::ThrowReleased);
+    }
+    pet.now = 7_000;
+    pet.play("IDLE", 0, 0);
+    pet.tick_automatic(|| 0);
+    assert!(pet.behavior.mood.annoyed());
+    let point = POINT { x: -900, y: -70 };
+    assert!(!pet.observe_cursor(Some(point)));
+    pet.now += 300;
+    assert!(!pet.observe_cursor(Some(point)));
+    assert_eq!((pet.action, pet.facing), ("IDLE", -1));
+    for x in [24.0, 34.0, 24.0] {
+        pet.now += 50;
+        pet.stroke(x, 27.0);
+    }
+    assert_eq!(pet.action, "PAT");
 }

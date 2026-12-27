@@ -12,6 +12,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT,
 };
 
+mod climb;
+
 #[derive(Default)]
 pub struct Physics {
     pub perch: HWND,
@@ -31,6 +33,7 @@ pub struct Physics {
     exposed: bool,
     covered_since: Option<i64>,
     cover_due: i64,
+    climb: Option<climb::Climb>,
 }
 
 struct WindowEntry {
@@ -593,6 +596,9 @@ impl Pet {
                 continue;
             }
             self.flying = false;
+            if self.physics.hard {
+                self.hard_landing_mood();
+            }
             self.protect_landing();
             if self.physics.sleepy {
                 self.awake_until = self.now + 5000;
@@ -858,7 +864,8 @@ impl Pet {
         pet.hwnd = self.hwnd;
         pet.test = true;
         pet.check_flight()?;
-        pet.check_platforms()
+        pet.check_platforms()?;
+        pet.check_climbing()
     }
 
     fn finish_test_flight(&mut self) -> Result<(), String> {

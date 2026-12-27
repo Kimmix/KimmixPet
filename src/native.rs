@@ -228,6 +228,10 @@ impl Pet {
         }
         self.hidden = scan.found;
         if self.hidden {
+            self.suspend_cursor_awareness();
+            self.stop_fetch();
+            self.cancel_climb();
+            self.details = Default::default();
             self.reset_stroke();
             self.keyboard(false);
             self.update_audio();
@@ -254,7 +258,7 @@ impl Pet {
     unsafe fn present(&self, renderer: &mut render::Renderer) {
         // A failed draw is retried on the next timer, because display changes
         // and locked sessions can reject updates for a while.
-        if !self.hidden && renderer.draw(self).is_err() {
+        if (!self.hidden && renderer.draw(self).is_err()) || renderer.draw_ball(self).is_err() {
             renderer.invalidate();
         }
     }
@@ -481,6 +485,7 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
         tray(h, NIM_DELETE, "");
     }
     p.keyboard(false);
+    drop(renderer);
     DestroyWindow(h);
     result.map(|_| p.restart)
 }

@@ -62,7 +62,15 @@ fn write(key: *const u16, name: &str, kind: u32, data: &[u8]) -> bool {
 fn delete(key: *const u16, name: &str) -> bool {
     let name = native::wide(name);
     let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name.as_ptr()) };
-    matches!(status, ERROR_SUCCESS | ERROR_FILE_NOT_FOUND)
+    let removed = matches!(status, ERROR_SUCCESS | ERROR_FILE_NOT_FOUND);
+    #[cfg(test)]
+    if !removed {
+        eprintln!(
+            "Startup registry delete failed: {}",
+            std::io::Error::from_raw_os_error(status as i32)
+        );
+    }
+    removed
 }
 
 fn bytes(text: &[u16]) -> Vec<u8> {

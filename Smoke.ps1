@@ -1,7 +1,8 @@
 # Check normal startup and persistence with a temporary settings root.
+param([string]$Executable = "$PSScriptRoot/dist/Kimmix Desktop Pet.exe")
 # PowerShell 7.4 or newer supplies the per-process Environment parameter.
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path "$PSScriptRoot/dist/Kimmix Desktop Pet.exe").Path
+$exe = (Resolve-Path -LiteralPath $Executable).Path
 $root = Join-Path $PSScriptRoot ("target/smoke-" + [guid]::NewGuid())
 $settings = Join-Path $root KimmixPet-Rust/settings.json
 $envOverride = @{LOCALAPPDATA=$root}
@@ -29,9 +30,12 @@ Invoke-IsolatedPet -CheckDuplicate
 $result = Get-Content -Raw $settings | ConvertFrom-Json
 if ($result.Size -ne 3 -or !$result.Roam -or !$result.Typing -or $result.Music -ne 'MUSIC_DJ' -or !$result.Gravity -or !$result.WindowJumps) { throw 'Default settings failed' }
 
-'{"Size":1.25,"Roam":false,"Typing":false,"Music":"MUSIC_BASS","Gravity":false,"HideFullscreen":false,"X":230,"Y":180}' | Set-Content $settings
+if (!$result.CursorAwareness -or !$result.IdleDetails -or !$result.Mood -or $result.WindowClimbing -ne $false) { throw 'Companion defaults failed' }
+
+'{"CursorAwareness":false,"Mood":false,"IdleDetails":false,"WindowClimbing":true,"Size":1.25,"Roam":false,"Typing":false,"Music":"MUSIC_BASS","Gravity":false,"HideFullscreen":false,"X":230,"Y":180}' | Set-Content $settings
 Invoke-IsolatedPet
 $result = Get-Content -Raw $settings | ConvertFrom-Json
 if ($result.Size -ne 1.25 -or $result.Roam -or $result.Typing -or $result.Gravity -or $result.HideFullscreen -or !$result.WindowJumps) { throw 'Saved settings failed' }
+if ($result.CursorAwareness -ne $false -or $result.IdleDetails -ne $false -or $result.Mood -ne $false -or !$result.WindowClimbing) { throw 'Companion persistence failed' }
 if ($result.Music -ne 'Off') { throw 'Removed music preference fallback failed' }
 'Isolated startup, duplicate guard, settings defaults, persistence and music fallback passed.'

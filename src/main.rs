@@ -12,15 +12,19 @@ use windows_sys::Win32::{
 };
 mod audio;
 mod audit;
+mod awareness;
 mod behavior;
 mod check;
 mod connect;
+mod details;
 mod menu;
+mod mood;
 mod native;
 mod physics;
 mod render;
 mod signal;
 mod startup;
+mod toys;
 use behavior::Behavior;
 use physics::Physics;
 
@@ -29,6 +33,8 @@ use physics::Physics;
 struct Settings {
     size: f64,
     roam: bool,
+    cursor_awareness: bool,
+    mood: bool,
     typing: bool,
     sleep: bool,
     top: bool,
@@ -45,6 +51,8 @@ struct Settings {
     hard_landing: bool,
     gravity_level: String,
     window_jumps: bool,
+    window_climbing: bool,
+    idle_details: bool,
     signals: bool,
 }
 impl Default for Settings {
@@ -52,6 +60,8 @@ impl Default for Settings {
         Self {
             size: 3.,
             roam: true,
+            cursor_awareness: true,
+            mood: true,
             typing: true,
             sleep: true,
             top: true,
@@ -68,6 +78,8 @@ impl Default for Settings {
             hard_landing: true,
             gravity_level: "Normal".into(),
             window_jumps: true,
+            window_climbing: false,
+            idle_details: true,
             signals: true,
         }
     }
@@ -157,6 +169,8 @@ struct Pet {
     dj_deadline: Option<i64>,
     behavior: Behavior,
     physics: Physics,
+    details: details::Details,
+    fetch: Option<toys::Fetch>,
     landing: bool,
     pending: bool,
     visible_until: i64,
@@ -279,6 +293,7 @@ impl Pet {
     /// Changes his pixel size around the middle of his feet and returns how far the
     /// top left corner moved.
     fn rescale(&mut self, size: f64, dpi: f64) -> (f64, f64) {
+        self.suspend_cursor_awareness();
         let (w, h) = (self.w(), self.h());
         self.settings.size = size;
         self.dpi = dpi;
@@ -312,7 +327,9 @@ impl Pet {
         if self.test || self.audit {
             return;
         }
-        let (x, y) = if self.perched() {
+        let (x, y) = if let Some(origin) = self.climb_desktop_position() {
+            origin
+        } else if self.perched() {
             (self.desk_x, self.desk_y)
         } else {
             (self.x, self.y)
@@ -413,5 +430,28 @@ fn display_scaling_keeps_feet_and_chosen_size() {
         assert_eq!(p.x + f64::from(p.w() / 2), center);
         assert_eq!(p.y + f64::from(p.h()), bottom);
         assert_eq!(p.settings.size, 3.0);
+    }
+}
+
+#[test]
+fn companion_settings_default_and_round_trip_with_existing_fields() {
+    let legacy = br#"{
+        "Size":1.75,"Roam":false,"Typing":false,"Sleep":false,"Top":false,
+        "X":-1200,"Y":500,"Music":"MUSIC_CHILL","BeatSync":false,
+        "HideFullscreen":false,"DjMeter":false,"Gravity":false,"Platforms":false,
+        "Throwing":false,"Bounce":false,"HardLanding":false,"GravityLevel":"Moon",
+        "WindowJumps":false,"Signals":false
+    }"#;
+    let saved: serde_json::Value = serde_json::from_slice(legacy).unwrap();
+    let mut settings = Settings::parse(legacy).unwrap();
+    assert!(settings.cursor_awareness && settings.mood);
+    settings.cursor_awareness = false;
+    settings.mood = false;
+    let encoded = serde_json::to_vec(&settings).unwrap();
+    let round_trip = Settings::parse(&encoded).unwrap();
+    assert!(!round_trip.cursor_awareness && !round_trip.mood);
+    let round_trip = serde_json::to_value(round_trip).unwrap();
+    for (key, value) in saved.as_object().unwrap() {
+        assert_eq!(round_trip[key], *value, "{key}");
     }
 }
