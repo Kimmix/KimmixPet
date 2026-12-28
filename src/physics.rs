@@ -1,6 +1,7 @@
 use crate::behavior::{is_agent_activity, is_music};
 use crate::details::is_seated_one_shot;
 use crate::*;
+use balance::{is_balance, is_slip};
 use std::collections::VecDeque;
 use std::mem::size_of;
 use std::ptr::null_mut;
@@ -14,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT,
 };
 
+pub mod balance;
 mod climb;
 
 /// The first pose of PERCH_COYOTE from which he is bound to fall.
@@ -53,6 +55,9 @@ pub struct Physics {
     jump_rest_until: i64,
     /// Where he sat, during the cartoon pause in mid-air after his window has gone.
     adrift: Option<f64>,
+    /// The way the window was yanked, while he is slipping off it.
+    slip: Option<i32>,
+    balance: balance::Balance,
     vx: f64,
     vy: f64,
     apex: f64,
@@ -314,6 +319,8 @@ impl Pet {
             };
         }
         self.physics.adrift = None;
+        self.physics.slip = None;
+        self.physics.balance = Default::default();
         self.physics.perch = id;
         self.physics.perch_process = pid;
         self.physics.perch_fraction = fraction;
@@ -376,13 +383,17 @@ impl Pet {
         }
         self.physics.perch = null_mut();
         self.physics.adrift = None;
+        self.physics.slip = None;
         if restore {
             self.x = self.desk_x;
             self.y = self.desk_y;
             self.dpi = self.display_factor(self.x as i32, self.y as i32);
             self.place();
         }
-        if matches!(self.action, "PERCH_PAT" | "PERCH_COYOTE") {
+        if matches!(self.action, "PERCH_PAT" | "PERCH_COYOTE")
+            || is_balance(self.action)
+            || is_slip(self.action)
+        {
             // A held pose comes back, as after the pat.
             let pose = if self.locked {
                 self.return_pose
@@ -401,12 +412,17 @@ impl Pet {
         }
     }
 
-    fn current_seat(&self) -> Option<POINT> {
+    /// The frame of the window he sits on, if it is still there.
+    fn current_ledge(&self) -> Option<RECT> {
         let id = self.physics.perch;
         if id.is_null() || process_id(id) != self.physics.perch_process {
             return None;
         }
         self.perch_frame(id)
+    }
+
+    fn current_seat(&self) -> Option<POINT> {
+        self.current_ledge()
             .and_then(|rect| self.seat(rect, self.physics.perch_fraction))
     }
 
@@ -443,7 +459,14 @@ impl Pet {
     }
 
     pub fn follow_window(&mut self) {
-        let seat = self.current_seat();
+        // A yank is noticed before he is moved along with it.
+        let ledge = self.current_ledge();
+        if !self.adrift()
+            && let Some(rect) = ledge
+        {
+            self.watch_window(rect);
+        }
+        let seat = ledge.and_then(|rect| self.seat(rect, self.physics.perch_fraction));
         if self.adrift() {
             self.drift(seat);
             return;
@@ -487,6 +510,7 @@ impl Pet {
                     "PERCH" | "PERCH_PAT" | "PERCH_COYOTE" | "LAPTOP" | "LAPTOP_DOZE"
                 )
                 || is_seated_one_shot(self.action)
+                || is_balance(self.action)
                 || is_music(self.action)
                 || is_agent_activity(self.action)
                 || self.signal_showing() == Some(self.action))
@@ -495,7 +519,8 @@ impl Pet {
     fn pause_in_air(&mut self) {
         // The pose to come back to, as detaching would have left it.
         if self.locked && self.action != "PERCH_PAT" {
-            self.return_pose = if self.action == "PERCH" || is_seated_one_shot(self.action) {
+            let seated = is_seated_one_shot(self.action) || is_balance(self.action);
+            self.return_pose = if self.action == "PERCH" || seated {
                 "IDLE"
             } else {
                 self.action
@@ -507,8 +532,10 @@ impl Pet {
 
     /// Follows the pause. The seat is where he could sit again, if anywhere.
     pub(crate) fn drift(&mut self, seat: Option<POINT>) {
-        // Anything that took over from the pause drops him. Signals wait for the landing.
-        if self.action != "PERCH_COYOTE" {
+        // Anything that took over from the pause or the slip drops him. Signals wait
+        // for the landing.
+        let slipping = is_slip(self.action) && self.physics.slip.is_some();
+        if self.action != "PERCH_COYOTE" && !slipping {
             self.drop_window();
             return;
         }
@@ -516,7 +543,8 @@ impl Pet {
             self.detach(true);
             return;
         }
-        let Some(seat) = seat else {
+        // There is no way back onto a window he has slipped off.
+        let Some(seat) = seat.filter(|_| !slipping) else {
             return;
         };
         if self.frame - self.clips["PERCH_COYOTE"].0 >= COMMIT_POSE
@@ -566,9 +594,14 @@ impl Pet {
     pub fn drop_window(&mut self) {
         let sleeping = self.sleeping();
         let seat = self.physics.adrift.take();
+        // He cannot land right back on the window that threw him off.
+        let slipped = self.physics.slip.take().map(|_| self.physics.perch);
         self.detach(false);
         self.place();
         self.launch(0.0, 0.0, sleeping);
+        if let Some(window) = slipped {
+            self.physics.skip_platform = window;
+        }
         // The fall counts from where he sat.
         if let Some(y) = seat {
             self.physics.apex = self.physics.apex.min(y);
@@ -1232,6 +1265,7 @@ impl Pet {
         self.finish_test_flight()?;
         require(self.physics.perch == upper.hwnd, "window landing")?;
         self.check_nudge(&upper, left, top)?;
+        self.check_balance(&upper, left, top)?;
         self.dir = 1;
         self.play("WALK", 0, 0);
         for _ in 0..500 {
@@ -1359,6 +1393,57 @@ impl Pet {
         ledge.move_to(left, top, 410, 140);
         self.follow_window();
         require(self.perched(), "seated after the nudges")
+    }
+
+    /// Drags a real window under him, pretending that the user holds it.
+    fn check_balance(&mut self, ledge: &PhysicsProbe, left: i32, top: i32) -> Result<(), String> {
+        let dpi = std::mem::replace(&mut self.dpi, 1.0);
+        self.settings.gravity = true;
+        self.play("IDLE", 0, 0);
+        self.follow_window();
+        self.physics.balance.pretend = true;
+        let mut at = left;
+        for _ in 0..10 {
+            self.now += 40;
+            at += 16;
+            ledge.move_to(at, top, 410, 140);
+            self.follow_window();
+        }
+        require(
+            self.action.starts_with("PERCH_LEAN"),
+            "lean on a dragged window",
+        )?;
+        for _ in 0..30 {
+            self.now += 40;
+            self.follow_window();
+            if self.now >= self.next {
+                self.advance();
+            }
+        }
+        require(
+            self.action == "PERCH" && self.perched(),
+            "settle after a drag",
+        )?;
+        for _ in 0..6 {
+            self.now += 40;
+            at += 300;
+            ledge.move_to(at, top, 410, 140);
+            self.follow_window();
+        }
+        require(
+            self.adrift() && self.action.starts_with("PERCH_SLIP"),
+            "slip",
+        )?;
+        while self.adrift() {
+            self.now = self.next;
+            self.advance();
+        }
+        require(self.flying && !self.perched(), "fall after the slip")?;
+        self.finish_test_flight()?;
+        self.dpi = dpi;
+        ledge.move_to(left, top, 410, 140);
+        self.perch(ledge.hwnd);
+        require(self.perched(), "seated after the slip")
     }
 
     fn wait_perched(&mut self, ms: i64) {

@@ -382,6 +382,11 @@ mod tests {
             ("PERCH_DUCK", &[60, 60, 120, 100, 80, 80]),
             ("PERCH_DIZZY", &[100; 10]),
             ("PERCH_GLITCH", &[60, 60, 60, 80, 60, 100]),
+            ("PERCH_LEAN_BACK", &[70, 110, 110, 110, 110]),
+            ("PERCH_LEAN_FORWARD", &[70, 110, 110, 110, 110]),
+            ("PERCH_WOBBLE", &[70; 6]),
+            ("PERCH_SLIP_BACK", &[70, 90, 130, 80]),
+            ("PERCH_SLIP_FORWARD", &[70, 90, 130, 80]),
             (
                 "PERCH_COYOTE",
                 &[250, 110, 110, 90, 420, 80, 160, 80, 260, 80, 300, 70, 90],

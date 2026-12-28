@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. The pause in the air when his window goes away ships in v0.8.3. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. The pause in the air when his window goes away ships in v0.8.3. Balancing on a moving window and slipping off ship in v0.9.0. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -167,6 +167,24 @@ Rubbing the pointer back and forth over his lower body while he sits gets him up
 - If the window comes back before the drop he returns to PERCH. Asleep, landing, walking or at the edge he falls at once.
 - The original 629 frames, timings and tags are unchanged. The master now has 642 frames in 57 tags.
 
+### Balancing on a moving window · v0.9.0
+
+| Tag | Aseprite | JSON | Frame durations | Playback |
+|---|---:|---:|---|---|
+| `PERCH_LEAN_BACK` | 643–647 | 642–646 | 70, 4 × 110 | Loop from the second frame while the window moves the way he faces |
+| `PERCH_LEAN_FORWARD` | 648–652 | 647–651 | 70, 4 × 110 | The same for the other way |
+| `PERCH_WOBBLE` | 653–658 | 652–657 | 6 × 70 | Loop while the window is shaken or dragged fast |
+| `PERCH_SLIP_BACK` | 659–662 | 658–661 | 70, 90, 130, 80 | Once, then FALL |
+| `PERCH_SLIP_FORWARD` | 663–666 | 662–665 | 70, 90, 130, 80 | Once, then FALL |
+
+- He reacts only while the window is in a move loop started by the user, with an unchanged size. Resizing, snapping, maximizing and programs moving windows do not count.
+- Speeds are measured over about 90 ms, in pixels a second at 100% scaling. He leans from 150 and lets go below 60. He wobbles from 2,200, or after three turns of at least 25 pixels within 1.2 seconds. He slips at 5,500 over at least 50 ms and 250 pixels, sideways or downward. The constants are at the top of `src/physics/balance.rs`.
+- The chest shears over the planted hands, the head tilts by shifting its columns, and the tail follows. The eyes come from existing clips.
+- After a lean he passes through its first frame and then blinks in the seated loop.
+- Asleep, held, petted or busy he rides along as before. With gravity off he never slips.
+- The original 642 frames, timings and tags are unchanged. The master now has 666 frames in 62 tags.
+- **Not verified.** The speeds need playtesting with a real mouse.
+
 Additional toys and window interactions remain outside this scope.
 
 ## Integration record · 28 December 2026
@@ -262,7 +280,7 @@ Modify eligible choices only, for example by doubling a walk's baseline weight. 
 3. Follow modest window motion. If the window disappears, minimizes, becomes obstructed, moves monitors or jumps beyond reach, release into existing fall logic. With gravity off restore safe placement. Pickup takes ownership immediately. Never leave a floating climbing pose.
 4. Test mirrored sides, blocked path, resize, negative coordinates, DPI changes, target loss at each phase, toggling gravity and successful seat transfer. Run all three native drop scenarios.
 
-**Later** — Corner peek, underside hang, monitor-edge slide, balancing on a moving window and a startled slip. Reuse the same attachment checks. Moving-window reactions must never change the real window's position.
+**Later** — Corner peek, underside hang and monitor-edge slide. Balancing on a moving window and the startled slip shipped in v0.9.0. Reuse the same attachment checks. Moving-window reactions must never change the real window's position.
 
 ## Art handoff for the lead
 

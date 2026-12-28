@@ -5,6 +5,7 @@ use crate::{
     gesture::{Gesture, Gestures},
     mood::{Event, IdleChoice, Mood},
     native,
+    physics::balance::{is_balance, is_slip},
     render::{GAZE_CLIPS, PERCH_GAZE_CLIPS, flop_frame, perch_twitch_frame, twitch_gaze_frame},
 };
 use windows_sys::Win32::Foundation::POINT;
@@ -133,6 +134,7 @@ impl Pet {
         self.behavior.sore = false;
         self.behavior.woken = false;
         self.behavior.flop = None;
+        self.physics.end_balance();
         self.edge_jump = false;
         if action == "WALK" && self.perched() && !self.physics_enabled() {
             self.detach(true);
@@ -295,6 +297,14 @@ impl Pet {
         }
         if self.action == "PERCH_COYOTE" && self.adrift() {
             self.advance_adrift();
+            return;
+        }
+        if is_slip(self.action) && self.adrift() {
+            self.advance_slip();
+            return;
+        }
+        if self.balancing() {
+            self.advance_balance();
             return;
         }
         // The idle loop waits on its first pose while he watches the pointer.
@@ -557,6 +567,7 @@ impl Pet {
         ) || is_music(self.action)
             || IDLE_ACTIONS.contains(&self.action)
             || is_standing_one_shot(self.action)
+            || is_balance(self.action)
             || agent_activity;
         if interruptible && let Some(action) = self.signal_action() {
             self.behavior.cursor_reaction = false;
@@ -1298,7 +1309,7 @@ impl Pet {
         pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 642 && pet.clips.len() == 57,
+            pet.durations.len() == 666 && pet.clips.len() == 62,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet

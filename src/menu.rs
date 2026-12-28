@@ -28,7 +28,7 @@ const DETAILS: [(&str, &str); 4] = [
     ("CLIMB", "Climb"),
     ("PULL_UP", "Pull up"),
 ];
-const REACTIONS: [(&str, &str); 12] = [
+const REACTIONS: [(&str, &str); 17] = [
     ("GAZE_LEFT", "Gaze left"),
     ("GAZE_RIGHT", "Gaze right"),
     ("GAZE_UP", "Gaze up"),
@@ -41,6 +41,11 @@ const REACTIONS: [(&str, &str); 12] = [
     ("EMBARRASSED", "Embarrassed"),
     ("GLITCH", "Visor glitch"),
     ("PERCH_COYOTE", "Window gone"),
+    ("PERCH_LEAN_BACK", "Lean back"),
+    ("PERCH_LEAN_FORWARD", "Lean forward"),
+    ("PERCH_WOBBLE", "Wobble"),
+    ("PERCH_SLIP_BACK", "Slip back"),
+    ("PERCH_SLIP_FORWARD", "Slip forward"),
 ];
 const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_DJ", "DJ scratch"),
@@ -179,6 +184,7 @@ impl Pet {
             item(physics, 10 + i, name, on)
         }
         item(physics, 72, "Climb window sides", s.window_climbing);
+        item(physics, 16, "Balance on moving windows", s.balance);
         let strength = sub(physics, "Gravity strength");
         for (i, l) in LEVELS.iter().enumerate() {
             item(strength, 20 + i, l, s.gravity_level == *l)
@@ -194,8 +200,8 @@ impl Pet {
         }
         let reactions = sub(poses, "Reactions");
         for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
-            // That one is only drawn sitting on a window.
-            let id = if tag == "PERCH_COYOTE" && !self.perched() {
+            // Those are only drawn sitting on a window.
+            let id = if tag.starts_with("PERCH_") && !self.perched() {
                 0
             } else {
                 78 + i
@@ -311,7 +317,7 @@ impl Pet {
                     self.react(DETAILS[id - 74].0);
                 }
             }
-            78..=89 => {
+            78..=94 => {
                 if !self.flying {
                     // The labels name screen sides, which mirroring swaps.
                     let action = match REACTIONS[id - 78].0 {
@@ -319,8 +325,8 @@ impl Pet {
                         "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
                         action => action,
                     };
-                    // It needs a window, and a real pause is not started over.
-                    if action != "PERCH_COYOTE" || self.perched() && !self.adrift() {
+                    // Seated ones need a window, and do not restart a real fall.
+                    if !action.starts_with("PERCH_") || self.perched() && !self.adrift() {
                         self.react(action);
                     }
                 }
@@ -343,6 +349,7 @@ impl Pet {
                 }
             }
             12 => s.window_jumps = !s.window_jumps,
+            16 => s.balance = !s.balance,
             13 => s.throwing = !s.throwing,
             14 => s.bounce = !s.bounce,
             15 => s.hard_landing = !s.hard_landing,
@@ -454,7 +461,7 @@ fn commands() {
     };
     assert!(!p.locked && p.settings.music == "Off");
     for id in [
-        10, 11, 12, 13, 14, 15, 38, 39, 50, 51, 52, 53, 55, 63, 64, 72, 73,
+        10, 11, 12, 13, 14, 15, 16, 38, 39, 50, 51, 52, 53, 55, 63, 64, 72, 73,
     ] {
         let initial = serde_json::to_value(&p.settings).unwrap();
         unsafe { p.select(id, &[]) };
@@ -474,7 +481,7 @@ fn reaction_previews_play_once_without_follow_ups() {
         for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
             unsafe { p.select(78 + i, &[]) };
             // Greyed out away from a window.
-            if tag == "PERCH_COYOTE" {
+            if tag.starts_with("PERCH_") {
                 assert_eq!(p.action, "IDLE", "{label}");
                 continue;
             }
@@ -550,6 +557,11 @@ fn reaction_previews_on_a_window_stay_seated() {
         ("EMBARRASSED", "PERCH_EMBARRASSED"),
         ("GLITCH", "PERCH_GLITCH"),
         ("PERCH_COYOTE", "PERCH_COYOTE"),
+        ("PERCH_LEAN_BACK", "PERCH_LEAN_BACK"),
+        ("PERCH_LEAN_FORWARD", "PERCH_LEAN_FORWARD"),
+        ("PERCH_WOBBLE", "PERCH_WOBBLE"),
+        ("PERCH_SLIP_BACK", "PERCH_SLIP_BACK"),
+        ("PERCH_SLIP_FORWARD", "PERCH_SLIP_FORWARD"),
     ] {
         p.sit_for_test();
         let id = 78 + REACTIONS.iter().position(|r| r.0 == tag).unwrap();
@@ -560,7 +572,7 @@ fn reaction_previews_on_a_window_stay_seated() {
             p.advance();
         }
         assert!(p.perched() && !p.adrift());
-        let offset = i32::from(tag != "PERCH_COYOTE");
+        let offset = i32::from(!tag.starts_with("PERCH_"));
         let frame = p.clips["PERCH"].0 + offset as usize;
         assert_eq!((p.action, p.frame), ("PERCH", frame));
     }

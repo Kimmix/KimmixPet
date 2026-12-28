@@ -55,6 +55,7 @@ struct Settings {
     window_climbing: bool,
     idle_details: bool,
     signals: bool,
+    balance: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -82,6 +83,7 @@ impl Default for Settings {
             window_climbing: false,
             idle_details: true,
             signals: true,
+            balance: true,
         }
     }
 }

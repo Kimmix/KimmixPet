@@ -24,6 +24,7 @@ The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An inva
 - **Idle details** adds occasional blinks and ear twitches, and a rare visor glitch while nothing is near. On a window his ear and visor do the same. It also lets him wag his tail after a head pat, on the desktop or on a window, look embarrassed after a hard landing, peek with one eye during a daytime rest, and nod off over the laptop when you pause after at least 20 seconds of typing. Preview the clips under **Animations** and **Animations → Reactions**.
 - **React to recent play and pats** changes his idle choices during this session. Pats encourage him to stay nearby, finishing Fetch gives him energy, and repeated throws briefly make him less social. These effects fade. Turning mood off resets them.
 - **Play → Fetch** launches a ball on the current display. Use Automatic with Roam and gravity on while Kimmix is standing on the desktop floor. He chases the ball and brings it back. Choose **Stop Play** or pick him up to end the game. The ball lets clicks through.
+- **Physics → Balance on moving windows** is on by default. Drag the window he sits on and he leans against the movement. Shake it and he wobbles. Yank it away hard and he slips off and falls. He only reacts while you move the window by hand, not when Windows snaps it or an app moves it. With gravity off he never slips.
 - **Physics → Climb window sides** is off by default. With Roam, gravity, window landings and window jumps enabled, Kimmix can occasionally climb a nearby unobstructed window edge and pull himself onto the ledge. Try a non-maximized window with its bottom near the desktop floor and room above and beside it.
 
 ## Signals from other programs
@@ -102,7 +103,7 @@ To set up the hooks by hand instead, register one command hook for each of `User
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet.exe** with all 642 frames, 57 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 666 frames, 62 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1
