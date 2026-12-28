@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. The pause in the air when his window goes away ships in v0.8.3. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -154,6 +154,18 @@ Rubbing the pointer back and forth over his lower body while he sits gets him up
 - All four end on the first seated pose, so the loop continues from its second frame.
 - The original 599 frames, timings and tags are unchanged. The master now has 629 frames in 56 tags.
 - This completes the seated versions of the v0.7.0 reactions. PEEK and LAPTOP_DOZE belong to naps and typing, which keep their own poses.
+
+### Window gone · v0.8.3
+
+| Tag | Aseprite | JSON | Playback |
+|---|---:|---:|---|
+| `PERCH_COYOTE` | 630–642 | 629–641 | 250, 110, 110, 90, 420, 80, 160, 80, 260, 80, 300, 70, 90. Once when his window goes away, then FALL |
+
+- He sits on, swings his feet, tips his head to look down, looks back up with a sweat drop, and drops body first.
+- The hands and seat stay still for the first eleven frames. In the last two the app moves him down by 3 and then 7 sprite pixels while the head rises as far in the artwork, so the head stays put and the neck stretches.
+- The head tilt shifts the columns of the existing head. The eyes come from the gaze, duck and embarrassed clips, and the neck color from STARTLE.
+- If the window comes back before the drop he returns to PERCH. Asleep, landing, walking or at the edge he falls at once.
+- The original 629 frames, timings and tags are unchanged. The master now has 642 frames in 57 tags.
 
 Additional toys and window interactions remain outside this scope.
 

@@ -10,7 +10,7 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 
 - Click to jump at once, double-click to flop, drag and release to drop or throw. Rub back and forth over Kimmix's head to pat him, standing or sitting on a window. While he sits, nudge his bottom the same way and he gets up. On a window he walks a little way along it, away from the pointer. That needs gravity on.
 - Right-click the sprite or tray icon to choose a size, preview animations, select music responses, change physics or perch on an eligible window. **Automatic** releases a held pose. Left-click the tray icon to bring Kimmix to the pointer's monitor.
-- **Physics** controls gravity, throwing, bounce, hard landings, window landings and targeted jumps. With gravity disabled Kimmix stays where you put him. After a hard landing Kimmix does not jump to or climb windows by himself for 30 minutes. You can still put him on one. Turning off **Hard landing reactions** or restarting ends the wait. **Perch on window** works independently. Kimmix leaves his perch when another window covers it for more than about a second.
+- **Physics** controls gravity, throwing, bounce, hard landings, window landings and targeted jumps. With gravity disabled Kimmix stays where you put him. After a hard landing Kimmix does not jump to or climb windows by himself for 30 minutes. You can still put him on one. Turning off **Hard landing reactions** or restarting ends the wait. **Perch on window** works independently. Kimmix leaves his perch when another window covers it for more than about a second. When his window goes away he hangs in the air for two seconds, looks down, and only then falls. If it comes back in time he stays seated. Asleep, he falls at once.
 - **Start with Windows** is off by default. Turning it on adds Kimmix to your own Windows startup apps, using the location of the file you are running. Turn it on again if you move the file.
 - Sizes follow each display's scaling, so 2× looks the same on a 100% and a 200% display.
 - **Laptop while typing** counts keyboard device notifications without retrieving key values. Holding one key down is recognized by its steady timing and does not count. **Rest after 1 minute** uses the blanket between 10 pm and 6 am. **Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
@@ -102,7 +102,7 @@ To set up the hooks by hand instead, register one command hook for each of `User
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet.exe** with all 629 frames, 56 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 642 frames, 57 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1

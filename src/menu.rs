@@ -28,7 +28,7 @@ const DETAILS: [(&str, &str); 4] = [
     ("CLIMB", "Climb"),
     ("PULL_UP", "Pull up"),
 ];
-const REACTIONS: [(&str, &str); 11] = [
+const REACTIONS: [(&str, &str); 12] = [
     ("GAZE_LEFT", "Gaze left"),
     ("GAZE_RIGHT", "Gaze right"),
     ("GAZE_UP", "Gaze up"),
@@ -40,6 +40,7 @@ const REACTIONS: [(&str, &str); 11] = [
     ("LAPTOP_DOZE", "Laptop doze"),
     ("EMBARRASSED", "Embarrassed"),
     ("GLITCH", "Visor glitch"),
+    ("PERCH_COYOTE", "Window gone"),
 ];
 const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_DJ", "DJ scratch"),
@@ -192,8 +193,14 @@ impl Pet {
             item(poses, 74 + i, label, false);
         }
         let reactions = sub(poses, "Reactions");
-        for (i, &(_, label)) in REACTIONS.iter().enumerate() {
-            item(reactions, 78 + i, label, false);
+        for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
+            // That one is only drawn sitting on a window.
+            let id = if tag == "PERCH_COYOTE" && !self.perched() {
+                0
+            } else {
+                78 + i
+            };
+            item(reactions, id, label, false);
         }
         item(root, 73, "Idle details", s.idle_details);
         for (i, &(k, l)) in MUSIC.iter().enumerate() {
@@ -304,7 +311,7 @@ impl Pet {
                     self.react(DETAILS[id - 74].0);
                 }
             }
-            78..=88 => {
+            78..=89 => {
                 if !self.flying {
                     // The labels name screen sides, which mirroring swaps.
                     let action = match REACTIONS[id - 78].0 {
@@ -312,7 +319,10 @@ impl Pet {
                         "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
                         action => action,
                     };
-                    self.react(action);
+                    // It needs a window, and a real pause is not started over.
+                    if action != "PERCH_COYOTE" || self.perched() && !self.adrift() {
+                        self.react(action);
+                    }
                 }
             }
             1 => {
@@ -463,6 +473,11 @@ fn reaction_previews_play_once_without_follow_ups() {
         p.facing = facing;
         for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
             unsafe { p.select(78 + i, &[]) };
+            // Greyed out away from a window.
+            if tag == "PERCH_COYOTE" {
+                assert_eq!(p.action, "IDLE", "{label}");
+                continue;
+            }
             let shown = match (tag, facing) {
                 ("GAZE_LEFT", -1) => "GAZE_RIGHT",
                 ("GAZE_RIGHT", -1) => "GAZE_LEFT",
@@ -534,6 +549,7 @@ fn reaction_previews_on_a_window_stay_seated() {
         ("DIZZY", "PERCH_DIZZY"),
         ("EMBARRASSED", "PERCH_EMBARRASSED"),
         ("GLITCH", "PERCH_GLITCH"),
+        ("PERCH_COYOTE", "PERCH_COYOTE"),
     ] {
         p.sit_for_test();
         let id = 78 + REACTIONS.iter().position(|r| r.0 == tag).unwrap();
@@ -543,8 +559,10 @@ fn reaction_previews_on_a_window_stay_seated() {
         for _ in first..=last {
             p.advance();
         }
-        assert!(p.perched());
-        assert_eq!((p.action, p.frame), ("PERCH", p.clips["PERCH"].0 + 1));
+        assert!(p.perched() && !p.adrift());
+        let offset = i32::from(tag != "PERCH_COYOTE");
+        let frame = p.clips["PERCH"].0 + offset as usize;
+        assert_eq!((p.action, p.frame), ("PERCH", frame));
     }
 }
 

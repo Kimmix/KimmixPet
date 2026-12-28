@@ -393,6 +393,18 @@ impl Pet {
         Some(entry.effective_signal().action())
     }
 
+    /// The animation the current signal asks for, without counting it as shown.
+    pub fn signal_showing(&self) -> Option<&'static str> {
+        self.signals
+            .current()
+            .map(|entry| entry.effective_signal().action())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn signal_for_test(&mut self) {
+        self.apply_update(Update::Activity(Signal::Working), Sender::Manual(1));
+    }
+
     pub fn signal_pending(&self) -> bool {
         self.signals.current().is_some()
     }

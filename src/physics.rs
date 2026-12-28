@@ -1,3 +1,4 @@
+use crate::behavior::{is_agent_activity, is_music};
 use crate::details::is_seated_one_shot;
 use crate::*;
 use std::collections::VecDeque;
@@ -14,6 +15,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 mod climb;
+
+/// The first pose of PERCH_COYOTE from which he is bound to fall.
+const COMMIT_POSE: usize = 11;
 
 /// The wanted direction, or the other when it lacks the needed room and the other
 /// side has more.
@@ -47,6 +51,8 @@ pub struct Physics {
     hard: bool,
     /// When the rest after a hard landing ends. Not saved.
     jump_rest_until: i64,
+    /// Where he sat, during the cartoon pause in mid-air after his window has gone.
+    adrift: Option<f64>,
     vx: f64,
     vy: f64,
     apex: f64,
@@ -307,6 +313,7 @@ impl Pet {
                 (self.x, self.y)
             };
         }
+        self.physics.adrift = None;
         self.physics.perch = id;
         self.physics.perch_process = pid;
         self.physics.perch_fraction = fraction;
@@ -368,13 +375,14 @@ impl Pet {
             return;
         }
         self.physics.perch = null_mut();
+        self.physics.adrift = None;
         if restore {
             self.x = self.desk_x;
             self.y = self.desk_y;
             self.dpi = self.display_factor(self.x as i32, self.y as i32);
             self.place();
         }
-        if self.action == "PERCH_PAT" {
+        if matches!(self.action, "PERCH_PAT" | "PERCH_COYOTE") {
             // A held pose comes back, as after the pat.
             let pose = if self.locked {
                 self.return_pose
@@ -402,24 +410,28 @@ impl Pet {
             .and_then(|rect| self.seat(rect, self.physics.perch_fraction))
     }
 
+    /// Whether another window is in front of the ledge at this point.
+    fn seat_hidden(&self, x: i32) -> bool {
+        let windows = list_windows(self.hwnd, self.min_window_width(), true);
+        windows
+            .iter()
+            .position(|window| window.id == self.physics.perch)
+            .is_some_and(|i| {
+                covered(
+                    windows[..i].iter().map(|window| window.rect),
+                    x,
+                    windows[i].rect.top,
+                )
+            })
+    }
+
     /// True once another window has hidden a previously visible seat for long enough.
     fn perch_covered(&mut self) -> bool {
         if self.now < self.physics.cover_due {
             return false;
         }
         self.physics.cover_due = self.now + 250;
-        let windows = list_windows(self.hwnd, self.min_window_width(), true);
-        let hidden = windows
-            .iter()
-            .position(|window| window.id == self.physics.perch)
-            .is_some_and(|i| {
-                covered(
-                    windows[..i].iter().map(|window| window.rect),
-                    self.x as i32 + self.w() / 2,
-                    windows[i].rect.top,
-                )
-            });
-        if !hidden {
+        if !self.seat_hidden(self.x as i32 + self.w() / 2) {
             self.physics.exposed = true;
             self.physics.covered_since = None;
             return false;
@@ -432,6 +444,10 @@ impl Pet {
 
     pub fn follow_window(&mut self) {
         let seat = self.current_seat();
+        if self.adrift() {
+            self.drift(seat);
+            return;
+        }
         if let Some(seat) = seat
             && (self.x != f64::from(seat.x)
                 || self.y != f64::from(seat.y)
@@ -443,18 +459,120 @@ impl Pet {
         if seat.is_some() && !self.perch_covered() {
             return;
         }
-        if self.physics_enabled() {
-            self.drop_window();
-        } else {
+        if !self.physics_enabled() {
             self.detach(true);
+        } else if self.pauses_before_fall() {
+            self.pause_in_air();
+        } else {
+            self.drop_window();
+        }
+    }
+
+    pub fn adrift(&self) -> bool {
+        self.physics.adrift.is_some()
+    }
+
+    /// Whether he is sitting calmly enough to not notice at once that his window
+    /// has gone.
+    fn pauses_before_fall(&self) -> bool {
+        !self.sleeping()
+            && !self.climbing()
+            && !matches!(
+                self.action,
+                "WALK" | "EDGE" | "SIT_D" | "STAND_D" | "STARTLE" | "PICKUP"
+            )
+            && (self.locked
+                || matches!(
+                    self.action,
+                    "PERCH" | "PERCH_PAT" | "PERCH_COYOTE" | "LAPTOP" | "LAPTOP_DOZE"
+                )
+                || is_seated_one_shot(self.action)
+                || is_music(self.action)
+                || is_agent_activity(self.action)
+                || self.signal_showing() == Some(self.action))
+    }
+
+    fn pause_in_air(&mut self) {
+        // The pose to come back to, as detaching would have left it.
+        if self.locked && self.action != "PERCH_PAT" {
+            self.return_pose = if self.action == "PERCH" || is_seated_one_shot(self.action) {
+                "IDLE"
+            } else {
+                self.action
+            };
+        }
+        self.physics.adrift = Some(self.y);
+        self.play("PERCH_COYOTE", 0, 0);
+    }
+
+    /// Follows the pause. The seat is where he could sit again, if anywhere.
+    pub(crate) fn drift(&mut self, seat: Option<POINT>) {
+        // Anything that took over from the pause drops him. Signals wait for the landing.
+        if self.action != "PERCH_COYOTE" {
+            self.drop_window();
+            return;
+        }
+        if !self.physics_enabled() {
+            self.detach(true);
+            return;
+        }
+        let Some(seat) = seat else {
+            return;
+        };
+        if self.frame - self.clips["PERCH_COYOTE"].0 >= COMMIT_POSE
+            || self.now < self.physics.cover_due
+        {
+            return;
+        }
+        self.physics.cover_due = self.now + 250;
+        if self.seat_hidden(seat.x + self.w() / 2) {
+            return;
+        }
+        self.physics.adrift = None;
+        self.physics.exposed = true;
+        self.physics.covered_since = None;
+        self.take_seat(seat);
+        let pose = if self.locked {
+            self.return_pose
+        } else {
+            "PERCH"
+        };
+        self.play(pose, 0, 0);
+    }
+
+    /// Shows the next pose of the pause, or lets him fall after the last.
+    pub(crate) fn advance_adrift(&mut self) {
+        let (first, last) = self.clips["PERCH_COYOTE"];
+        if self.frame == last {
+            // As fast as if he had fallen the way his body already dropped.
+            let speed = (2.0 * self.gravity() * f64::from(self.scaled(7))).sqrt();
+            self.drop_window();
+            self.physics.vy = speed.min(self.terminal());
+            return;
+        }
+        self.show_frame(self.frame + 1);
+        // The neck stretches in the last two poses, so that the head stays put.
+        let sink = match self.frame - first {
+            COMMIT_POSE => 3,
+            pose if pose > COMMIT_POSE => 7,
+            _ => return,
+        };
+        if let Some(y) = self.physics.adrift {
+            self.y = y + f64::from(self.scaled(sink));
+            self.dirty = true;
         }
     }
 
     pub fn drop_window(&mut self) {
         let sleeping = self.sleeping();
+        let seat = self.physics.adrift.take();
         self.detach(false);
         self.place();
         self.launch(0.0, 0.0, sleeping);
+        // The fall counts from where he sat.
+        if let Some(y) = seat {
+            self.physics.apex = self.physics.apex.min(y);
+        }
     }
 
     pub fn launch(&mut self, vx: f64, vy: f64, sleepy: bool) {
@@ -462,7 +580,12 @@ impl Pet {
     }
 
     fn launch_toward(&mut self, vx: f64, vy: f64, sleepy: bool, skip: HWND, target: HWND) {
-        if self.locked && !matches!(self.action, "PICKUP" | "PAT" | "PERCH_PAT" | "EDGE") {
+        if self.locked
+            && !matches!(
+                self.action,
+                "PICKUP" | "PAT" | "PERCH_PAT" | "PERCH_COYOTE" | "EDGE"
+            )
+        {
             self.return_pose = self.action;
         }
         if sleepy {
@@ -1192,7 +1315,14 @@ impl Pet {
         drop(lower);
         self.follow_window();
         self.finish_test_flight()?;
-        require(self.y == self.floor_y(), "last platform closed")
+        require(self.y == self.floor_y(), "last platform closed")?;
+
+        let only = PhysicsProbe::new(left, top, 410, 140)?;
+        self.perch(only.hwnd);
+        require(self.perched(), "perch before closing")?;
+        drop(only);
+        self.follow_window();
+        self.check_pause_falls()
     }
 
     /// Nudges him along a real window from both sides and beside its end.
@@ -1240,6 +1370,30 @@ impl Pet {
         }
     }
 
+    fn check_pause_starts(&self, what: &str) -> Result<(), String> {
+        require(
+            self.adrift() && self.perched() && !self.flying && self.action == "PERCH_COYOTE",
+            what,
+        )
+    }
+
+    /// Plays the pause out and lands the fall that follows it.
+    fn check_pause_falls(&mut self) -> Result<(), String> {
+        self.check_pause_starts("pause before the fall")?;
+        let seat = self.y;
+        let first = self.clips["PERCH_COYOTE"].0;
+        while self.frame < first + COMMIT_POSE - 1 {
+            self.advance();
+        }
+        require(self.y == seat, "still in the air")?;
+        while self.adrift() {
+            self.now = self.next;
+            self.advance();
+        }
+        require(self.flying && !self.perched(), "fall after the pause")?;
+        self.finish_test_flight()
+    }
+
     fn check_cover(&mut self, ledge: HWND, left: i32, top: i32) -> Result<(), String> {
         self.settings.gravity = true;
         self.settings.platforms = false;
@@ -1258,8 +1412,17 @@ impl Pet {
         self.wait_perched(1000);
         require(self.perched(), "cover time starts over")?;
         self.wait_perched(600);
-        require(!self.perched() && self.flying, "covered perch falls")?;
-        self.finish_test_flight()?;
+        // Uncovered in time he stays, and covered again he looks down once more.
+        self.check_pause_starts("covered perch pauses")?;
+        show();
+        self.wait_perched(300);
+        require(
+            self.action == "PERCH" && self.perched(),
+            "uncovered in time",
+        )?;
+        hide();
+        self.wait_perched(1600);
+        self.check_pause_falls()?;
 
         self.perch(ledge);
         self.wait_perched(3000);
@@ -1268,8 +1431,8 @@ impl Pet {
         self.wait_perched(500);
         hide();
         self.wait_perched(2000);
-        require(self.flying, "covered again after exposure")?;
-        self.finish_test_flight()?;
+        self.check_pause_starts("covered again after exposure")?;
+        self.check_pause_falls()?;
 
         self.settings.gravity = false;
         show();

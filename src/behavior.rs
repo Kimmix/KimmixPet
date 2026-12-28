@@ -22,7 +22,7 @@ pub(crate) fn is_music(action: &str) -> bool {
     MUSIC_ACTIONS.contains(&action)
 }
 
-fn is_agent_activity(action: &str) -> bool {
+pub(crate) fn is_agent_activity(action: &str) -> bool {
     matches!(
         action,
         "AGENT_THINK" | "AGENT_TYPE" | "AGENT_BUILD" | "AGENT_SUB1" | "AGENT_SUBS"
@@ -291,6 +291,10 @@ impl Pet {
         let (first, last) = self.clips[self.action];
         if self.action == "PICKUP" && self.drag && self.frame >= first + 18 {
             self.show_frame(first + 11);
+            return;
+        }
+        if self.action == "PERCH_COYOTE" && self.adrift() {
+            self.advance_adrift();
             return;
         }
         // The idle loop waits on its first pose while he watches the pointer.
@@ -1208,7 +1212,8 @@ impl Pet {
     }
 
     pub fn begin_pickup(&mut self) {
-        if !self.flying && self.locked && !matches!(self.action, "PAT" | "PERCH_PAT" | "PICKUP") {
+        let passing = matches!(self.action, "PAT" | "PERCH_PAT" | "PERCH_COYOTE" | "PICKUP");
+        if !self.flying && self.locked && !passing {
             self.return_pose = self.action;
         }
         self.flying = false;
@@ -1293,7 +1298,7 @@ impl Pet {
         pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 629 && pet.clips.len() == 56,
+            pet.durations.len() == 642 && pet.clips.len() == 57,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
@@ -3426,6 +3431,189 @@ mod reaction_tests {
             pet.react(action);
             nudge(&mut pet, 30.0);
             assert_eq!(pet.action, "WALK");
+        }
+    }
+
+    /// Seats him on a window that is not there, and lets him notice.
+    fn lose_window(pet: &mut Pet) {
+        pet.settings.platforms = false;
+        pet.follow_window();
+    }
+
+    /// Plays poses of the pause on time, up to the given one.
+    fn pause_until(pet: &mut Pet, pose: usize) {
+        let first = pet.clips["PERCH_COYOTE"].0;
+        while pet.frame < first + pose {
+            step_frame(pet);
+        }
+    }
+
+    #[test]
+    fn he_looks_down_before_he_falls() {
+        let mut pet = perched_pet();
+        pet.y = f64::from(pet.bounds.top) + 40.0;
+        let (seat, start) = (pet.y, pet.now);
+        lose_window(&mut pet);
+        assert!(pet.adrift() && pet.perched() && !pet.flying);
+        assert_eq!(pet.action, "PERCH_COYOTE");
+        let first = pet.clips["PERCH_COYOTE"].0;
+        for pose in 0..13 {
+            assert_eq!(pet.frame, first + pose);
+            let sink = match pose {
+                11 => pet.scaled(3),
+                12 => pet.scaled(7),
+                _ => 0,
+            };
+            assert_eq!(pet.y, seat + f64::from(sink), "{pose}");
+            pet.follow_window();
+            pet.now = pet.next;
+            if pose < 12 {
+                pet.advance();
+            }
+        }
+        assert_eq!(pet.now - start, 2100);
+        pet.advance();
+        assert!(pet.flying && !pet.perched() && !pet.adrift());
+        assert_eq!(pet.action, "FALL");
+        pet.now += 1;
+        pet.fly(1);
+        // He is already moving as he leaves the pose.
+        assert!(pet.y - seat - f64::from(pet.scaled(7)) > 0.15);
+        for _ in 0..500 {
+            pet.now += 16;
+            if pet.flying {
+                pet.fly(16);
+            }
+        }
+        assert!(!pet.flying);
+    }
+
+    #[test]
+    fn a_window_that_returns_in_time_keeps_him() {
+        for (pose, locked, held) in [(0, false, "PERCH"), (10, false, "PERCH"), (10, true, "BOX")] {
+            let mut pet = perched_pet();
+            if locked {
+                pet.locked = true;
+                pet.play(held, 0, 0);
+            }
+            lose_window(&mut pet);
+            pause_until(&mut pet, pose);
+            let seat = POINT {
+                x: pet.x as i32,
+                y: pet.y as i32,
+            };
+            pet.drift(Some(seat));
+            assert!(!pet.adrift() && pet.perched());
+            assert_eq!(pet.action, held);
+            // A later loss plays it again.
+            lose_window(&mut pet);
+            assert!(pet.adrift());
+        }
+        let mut pet = perched_pet();
+        lose_window(&mut pet);
+        pause_until(&mut pet, 11);
+        let seat = POINT {
+            x: pet.x as i32,
+            y: pet.y as i32,
+        };
+        pet.drift(Some(seat));
+        assert!(pet.adrift());
+    }
+
+    #[test]
+    fn he_drops_at_once_when_he_is_not_sitting_calmly() {
+        for (action, pauses) in [
+            ("PERCH_GAZE_UP", true),
+            ("PERCH_PAT", true),
+            ("LAPTOP", true),
+            ("MUSIC_DJ", true),
+            ("AGENT_BUILD", true),
+            ("LURK", false),
+            ("SIT_D", false),
+            ("STAND_D", false),
+            ("STARTLE", false),
+            ("PICKUP", false),
+            ("WALK", false),
+            ("EDGE", false),
+            ("JUMP", false),
+        ] {
+            let mut pet = perched_pet();
+            pet.play(action, 0, 0);
+            lose_window(&mut pet);
+            assert_eq!(pet.adrift(), pauses, "{action}");
+            assert_eq!(pet.flying, !pauses, "{action}");
+        }
+        let mut pet = perched_pet();
+        pet.settings.gravity = false;
+        lose_window(&mut pet);
+        assert!(!pet.adrift() && !pet.flying && !pet.perched());
+    }
+
+    #[test]
+    fn nothing_automatic_ends_the_pause() {
+        let mut pet = perched_pet();
+        lose_window(&mut pet);
+        pet.decision = pet.now;
+        pet.music_playing = true;
+        pet.signal_for_test();
+        for _ in 0..8 {
+            pet.now += 60;
+            pet.key();
+        }
+        pat_points(&mut pet);
+        nudge(&mut pet, 30.0);
+        let near = pointer(&pet, 0.5, 0.0);
+        for _ in 0..10 {
+            step(&mut pet, near);
+            pet.follow_window();
+            assert!(pet.adrift());
+            assert_eq!(pet.action, "PERCH_COYOTE");
+        }
+    }
+
+    fn pat_points(pet: &mut Pet) {
+        brush(pet, 50, &[(30.0, 27.0), (40.0, 27.0), (30.0, 27.0)]);
+    }
+
+    #[test]
+    fn doing_something_with_him_ends_the_pause() {
+        type Act = fn(&mut Pet);
+        let acts: [Act; 4] = [
+            click,
+            |p| p.react("DUCK"),
+            |p| p.react("IDLE"),
+            |p| {
+                p.locked = true;
+                p.play("BOX", 0, 0);
+            },
+        ];
+        for act in acts {
+            let mut pet = perched_pet();
+            lose_window(&mut pet);
+            act(&mut pet);
+            pet.follow_window();
+            assert!(pet.flying && !pet.adrift() && !pet.perched());
+        }
+        let mut pet = perched_pet();
+        lose_window(&mut pet);
+        pet.press(10, 10);
+        pet.motion(30, 10);
+        assert_eq!(pet.action, "PICKUP");
+        assert!(!pet.adrift() && !pet.perched() && !pet.flying);
+    }
+
+    #[test]
+    fn a_held_pose_survives_the_pause_and_the_fall() {
+        for (held, back) in [("BOX", "BOX"), ("IDLE", "IDLE")] {
+            let mut pet = perched_pet();
+            pet.locked = true;
+            pet.play(held, 0, 0);
+            lose_window(&mut pet);
+            assert_eq!(pet.return_pose, back);
+            pause_until(&mut pet, 12);
+            step_frame(&mut pet);
+            assert!(pet.flying && pet.locked);
+            assert_eq!(pet.return_pose, back);
         }
     }
 
