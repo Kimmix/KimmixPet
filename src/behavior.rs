@@ -1,10 +1,11 @@
 use crate::{
     Pet,
-    awareness::{Awareness, Gaze},
+    awareness::{Awareness, Gaze, Step},
     details::is_standing_one_shot,
     gesture::{Gesture, Gestures},
     mood::{Event, IdleChoice, Mood},
     native,
+    render::{GAZE_CLIPS, flop_frame, twitch_gaze_frame},
 };
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -28,17 +29,30 @@ fn is_agent_activity(action: &str) -> bool {
     )
 }
 
+/// How long the flop lasts, from its first pose and from the fourth after a hard
+/// landing. STAND_D starts on step 0 of the dizzy orbit, so both must end when
+/// that is due: 500 + 800n and 200 + 800n. Change them only in steps of 800. The
+/// last step drawn before getting up is then 15.
+const FLOP_MS: i64 = 2100;
+pub(crate) const HARD_FLOP_MS: i64 = 1800;
+/// One of the 16 steps of a lap of the dizzy orbit.
+const FLOP_STEP_MS: i64 = 50;
+
 #[derive(Default)]
 pub struct Behavior {
     awareness: Awareness,
     gestures: Gestures,
     cursor_reaction: bool,
+    /// An idle decision chose what he is playing, so a close pointer may cut it short.
+    ambient: bool,
     /// The activity that an automatic one-shot is a part of and returns to.
     resumes: Option<&'static str>,
     /// Set from a hard landing until he has sprung back up.
     sore: bool,
     /// A key arrived while he dozed over the laptop.
     woken: bool,
+    /// The step of the dizzy orbit, once the flop's last pose has had its turn.
+    flop: Option<u8>,
     session_start: i64,
     doze_after: i64,
     mood: Mood,
@@ -64,27 +78,39 @@ pub struct Behavior {
 
 impl Pet {
     pub fn show_frame(&mut self, index: usize) {
-        self.frame = index;
-        let duration = self.durations[index];
-        if self.next == 0 || self.now - self.next >= duration {
-            self.next = self.now;
-        }
-        self.next += duration;
+        self.show_frame_for(index, self.durations[index]);
         if self.audit {
             self.record_frame();
         }
     }
 
+    /// Shows a frame for a time other than its own, without an audit record.
+    fn show_frame_for(&mut self, index: usize, duration: i64) {
+        self.frame = index;
+        if self.next == 0 || self.now - self.next >= duration {
+            self.next = self.now;
+        }
+        self.next += duration;
+    }
+
     pub fn play(&mut self, mut action: &'static str, duration: i64, start_frame: usize) {
-        self.suspend_cursor_awareness();
+        // Attention carries over between the animations that he can watch from.
+        if !matches!(
+            action,
+            "IDLE" | "PERCH" | "WALK" | "BLINK" | "EAR_TWITCH" | "GLITCH"
+        ) {
+            self.suspend_cursor_awareness();
+        }
         if !matches!(action, "WALK" | "IDLE") {
             self.fetch = None;
         }
         self.behavior.cursor_reaction = false;
+        self.behavior.ambient = false;
         self.behavior.pat_pending = false;
         self.behavior.resumes = None;
         self.behavior.sore = false;
         self.behavior.woken = false;
+        self.behavior.flop = None;
         self.edge_jump = false;
         if action == "WALK" && self.perched() && !self.physics_enabled() {
             self.detach(true);
@@ -112,6 +138,22 @@ impl Pet {
         if matches!(action, "IDLE" | "PERCH") {
             self.decision = self.now + i64::from(self.rng(3500, 9000));
         }
+    }
+
+    /// Plays a reaction to the pointer, which does not end his attention to it.
+    fn play_cursor_reaction(&mut self, action: &'static str) {
+        let awareness = std::mem::take(&mut self.behavior.awareness);
+        self.play(action, 0, 0);
+        self.behavior.awareness = awareness;
+        self.behavior.cursor_reaction = true;
+    }
+
+    /// Since when the pointer has held his attention, if it does.
+    pub(crate) fn watching_since(&self) -> Option<i64> {
+        self.behavior
+            .awareness
+            .watching()
+            .filter(|_| self.settings.cursor_awareness && !self.locked)
     }
 
     /// Plays a one-shot that stays part of an ongoing automatic activity.
@@ -149,42 +191,78 @@ impl Pet {
             && !(self.music_playing && is_music(&self.settings.music))
     }
 
+    #[cfg(test)]
+    pub(crate) fn mark_ambient(&mut self) {
+        self.behavior.ambient = true;
+    }
+
     pub(crate) fn remember_hard_landing(&mut self) {
         self.behavior.sore = true;
     }
 
     /// The frame to draw, which differs from the playing one while the visor follows the pointer.
     pub(crate) fn drawn_frame(&self) -> usize {
+        if self.action == "SIT_D" && self.frame == self.clips["SIT_D"].1 {
+            return self.flop_drawn_frame();
+        }
         let Some(gaze) = self
             .behavior
             .awareness
             .gaze()
-            .filter(|_| self.action == "IDLE")
+            .filter(|_| self.watching_since().is_some())
         else {
             return self.frame;
         };
         // Sprites face right, so mirroring swaps the sides.
         let mirrored = self.facing < 0;
-        let clip = match gaze {
-            Gaze::Up => "GAZE_UP",
-            Gaze::Down => "GAZE_DOWN",
-            Gaze::Left if !mirrored => "GAZE_LEFT",
-            Gaze::Right if mirrored => "GAZE_LEFT",
-            _ => "GAZE_RIGHT",
+        let index = match gaze {
+            Gaze::Left if !mirrored => 0,
+            Gaze::Right if mirrored => 0,
+            Gaze::Left | Gaze::Right => 1,
+            Gaze::Up => 2,
+            Gaze::Down => 3,
         };
-        self.clips[clip].0 + self.frame - self.clips["IDLE"].0
+        let look = self.clips[GAZE_CLIPS[index]].0;
+        let (first, last) = self.clips[self.action];
+        match self.action {
+            "IDLE" => look + self.frame - first,
+            // The blink ends on the first idle pose.
+            "BLINK" if self.frame == last => look,
+            "EAR_TWITCH" => twitch_gaze_frame(
+                self.durations.len(),
+                last - first + 1,
+                index,
+                self.frame - first,
+            ),
+            _ => self.frame,
+        }
+    }
+
+    /// He holds the last flop pose while the stars keep circling. That pose stands
+    /// in for the first two steps of the orbit.
+    fn flop_drawn_frame(&self) -> usize {
+        let Some(step) = self.behavior.flop else {
+            return self.frame;
+        };
+        let (first, last) = self.clips["EAR_TWITCH"];
+        flop_frame(self.durations.len(), last - first + 1, usize::from(step))
     }
 
     pub fn react(&mut self, action: &'static str) {
         self.locked = false;
         self.suppress_keys();
-        self.play(action, if action == "SIT_D" { 2200 } else { 0 }, 0);
+        self.play(action, if action == "SIT_D" { FLOP_MS } else { 0 }, 0);
     }
 
     pub fn advance(&mut self) {
         let (first, last) = self.clips[self.action];
         if self.action == "PICKUP" && self.drag && self.frame >= first + 18 {
             self.show_frame(first + 11);
+            return;
+        }
+        // The idle loop waits on its first pose while he watches the pointer.
+        if self.action == "IDLE" && self.watching_since().is_some() {
+            self.show_frame(first);
             return;
         }
         if self.frame < last {
@@ -233,7 +311,11 @@ impl Pet {
             }
             "LAPTOP" => self.show_frame(last - 3),
             "CURIOUS" | "REBOOT" if self.signal_loops() => self.show_frame(first),
-            "BOX" | "LURK" | "SIT" | "SIT_D" => self.next = self.now + 350,
+            "BOX" | "LURK" | "SIT" => self.next = self.now + 350,
+            "SIT_D" => {
+                self.behavior.flop = Some(self.behavior.flop.map_or(2, |step| (step + 1) % 16));
+                self.show_frame_for(last, FLOP_STEP_MS);
+            }
             action if is_agent_activity(action) => self.show_frame(first),
             _ => self.play("IDLE", 0, 0),
         }
@@ -320,7 +402,7 @@ impl Pet {
                 || (self.settings.sleep && self.now >= self.awake_until && inactive_for_a_minute())
             {
                 self.cancel_climb();
-            } else {
+            } else if !(self.approaching_climb() && self.sample_cursor_attention()) {
                 self.tick_climb(elapsed);
             }
             return;
@@ -401,6 +483,10 @@ impl Pet {
             self.play(action, 0, 0);
             self.behavior.sore = sore;
         }
+        // Nothing idle is decided while he watches, nor the moment he stops.
+        if self.watching_since().is_some() {
+            self.decision = self.decision.max(self.now + 1000);
+        }
 
         let agent_activity = is_agent_activity(self.action);
         let interruptible = matches!(
@@ -412,6 +498,9 @@ impl Pet {
             || agent_activity;
         if interruptible && let Some(action) = self.signal_action() {
             self.behavior.cursor_reaction = false;
+            // Also when the signal shows the animation that is already playing.
+            self.behavior.ambient = false;
+            self.suspend_cursor_awareness();
             if self.action != action {
                 self.play(action, 0, 0);
             }
@@ -430,7 +519,8 @@ impl Pet {
             self.play("IDLE", 0, 0);
         }
         if !interruptible {
-            return false;
+            // The hesitation before a hop can still be called off.
+            return self.edge_jump && self.sample_cursor_attention();
         }
 
         let typing = self.typing();
@@ -470,7 +560,7 @@ impl Pet {
             return false;
         } else if self.laptop_doze() || self.sample_cursor_attention() || self.idle_detail() {
             return true;
-        } else if decision_due {
+        } else if decision_due && self.watching_since().is_none() {
             return self.decide_idle(quiet_ms);
         }
         false
@@ -559,6 +649,7 @@ impl Pet {
             }
             IdleChoice::Stay => unreachable!(),
         }
+        self.behavior.ambient = true;
         false
     }
 
@@ -585,15 +676,12 @@ impl Pet {
         self.behavior.awareness.suspend();
     }
 
-    /// Also drops partial gestures, which must outlast the animation changes
-    /// that only suspend attention.
+    /// Also drops partial gestures and the pointer's last movement, which must
+    /// outlast the animation changes that only suspend attention.
     pub(crate) fn reset_cursor_tracking(&mut self) {
         self.suspend_cursor_awareness();
+        self.behavior.awareness.forget();
         self.behavior.gestures.reset();
-    }
-
-    pub(crate) fn watching_pointer(&self) -> bool {
-        self.behavior.awareness.attentive() || self.behavior.awareness.gaze().is_some()
     }
 
     pub(crate) fn toggle_cursor_awareness(&mut self) {
@@ -604,13 +692,21 @@ impl Pet {
         }
     }
 
+    /// Whether he is doing something of his own accord that a close pointer cuts short.
+    fn ambient_activity(&self) -> bool {
+        self.behavior.ambient || self.edge_jump && self.action == "EDGE" || self.approaching_climb()
+    }
+
+    /// Whether the pointer is sampled.
     fn cursor_eligible(&self) -> bool {
         self.settings.cursor_awareness
-            // Gestures carry on through the reactions that attention itself starts.
-            && (matches!(self.action, "IDLE" | "BLINK" | "EAR_TWITCH" | "GLITCH")
-                || self.action == "CURIOUS" && self.behavior.cursor_reaction)
+            && (matches!(
+                self.action,
+                "IDLE" | "PERCH" | "BLINK" | "EAR_TWITCH" | "GLITCH"
+            ) || matches!(self.action, "CURIOUS" | "DUCK" | "DIZZY")
+                && self.behavior.cursor_reaction
+                || self.ambient_activity())
             && self.fetch.is_none()
-            && !self.perched()
             && !self.locked
             && !self.hidden
             && !self.menu_open
@@ -618,6 +714,14 @@ impl Pet {
             && !self.drag
             && !self.flying
             && !self.landing
+    }
+
+    /// Gestures need him standing still, and carry on through the reaction that
+    /// attention itself starts.
+    fn gesture_eligible(&self) -> bool {
+        !self.perched()
+            && !self.ambient_activity()
+            && !matches!(self.action, "PERCH" | "WALK" | "DUCK" | "DIZZY")
     }
 
     fn sample_cursor_attention(&mut self) -> bool {
@@ -648,39 +752,70 @@ impl Pet {
         (x / width, y / width)
     }
 
-    fn observe_cursor(&mut self, point: Option<POINT>) -> bool {
+    pub(crate) fn observe_cursor(&mut self, point: Option<POINT>) -> bool {
         if !self.cursor_eligible() {
-            self.reset_cursor_tracking();
+            self.suspend_cursor_awareness();
+            self.behavior.gestures.reset();
             return false;
         }
         if !self.behavior.awareness.due(self.now) {
             return false;
         }
+        if let Some(point) = point {
+            let width = f64::from(self.w());
+            let screen = (f64::from(point.x) / width, f64::from(point.y) / width);
+            self.behavior.awareness.track(self.now, screen);
+        }
         let offset = point.map(|point| self.cursor_offset(point));
-        if let Some(action) = self.observe_gesture(offset) {
-            self.behavior.awareness.skip(self.now);
-            self.play(action, 0, 0);
-            self.behavior.cursor_reaction = true;
+        if !self.gesture_eligible() {
+            self.behavior.gestures.reset();
+        } else if let Some(action) = self.observe_gesture(offset) {
+            self.behavior
+                .awareness
+                .sample(self.now, offset, Step::Follow);
+            self.play_cursor_reaction(action);
             return true;
         }
-        if self.action != "IDLE" {
-            self.behavior.awareness.skip(self.now);
-            return false;
-        }
-        let attention = self.behavior.awareness.observe(self.now, offset);
+        let step = match self.action {
+            "IDLE" if !self.perched() => Step::React,
+            "IDLE" | "PERCH" => Step::Dwell,
+            _ if self.ambient_activity() => Step::Dwell,
+            _ => Step::Follow,
+        };
+        let attention = self.behavior.awareness.sample(self.now, offset, step);
         let annoyed = self.settings.mood && self.behavior.mood.annoyed();
         if annoyed {
             self.behavior.awareness.look_away();
+        }
+        let watching = self.watching_since().is_some();
+        // Coming close cuts short whatever he took up by himself.
+        let interrupted = watching && self.ambient_activity();
+        if interrupted {
+            if self.approaching_climb() {
+                self.cancel_climb();
+            } else if self.action == "SIT" {
+                // Gets up first, and notices the pointer again once standing.
+                self.play("STAND", 0, 0);
+            } else {
+                self.play("IDLE", 0, 0);
+            }
+        }
+        if self.action != "IDLE" {
+            return interrupted;
+        }
+        let (first, _) = self.clips["IDLE"];
+        if watching && self.frame != first {
+            self.next = 0;
+            self.show_frame(first);
         }
         if let Some(facing) = attention.facing {
             self.face_cursor(if annoyed { -facing } else { facing });
         }
         if attention.curious && !annoyed {
-            self.play("CURIOUS", 0, 0);
-            self.behavior.cursor_reaction = true;
+            self.play_cursor_reaction("CURIOUS");
             return true;
         }
-        false
+        interrupted
     }
 
     fn observe_gesture(&mut self, offset: Option<(f64, f64)>) -> Option<&'static str> {
@@ -1599,28 +1734,21 @@ mod reaction_tests {
     }
 
     #[test]
-    fn gaze_mirrors_the_idle_frame_without_changing_playback() {
+    fn gaze_mirrors_the_held_idle_frame() {
         let mut pet = standing();
-        pet.advance();
-        pet.advance();
-        let playing = (pet.action, pet.frame, pet.next);
+        let (first, _) = pet.clips["IDLE"];
         for (facing, clip) in [(1, "GAZE_LEFT"), (-1, "GAZE_RIGHT")] {
             pet.suspend_cursor_awareness();
             pet.facing = facing;
             assert!(!look(&mut pet, -1.0, 0.0));
-            assert_eq!(pet.drawn_frame(), pet.clips[clip].0 + 2);
-            assert_eq!((pet.action, pet.frame, pet.next), playing);
+            assert_eq!(pet.drawn_frame(), pet.clips[clip].0);
+            assert_eq!((pet.action, pet.frame), ("IDLE", first));
         }
-        pet.advance();
-        assert_eq!(pet.drawn_frame(), pet.clips["GAZE_RIGHT"].0 + 3);
         look(&mut pet, 0.0, -1.0);
-        assert_eq!(pet.drawn_frame(), pet.clips["GAZE_UP"].0 + 3);
+        assert_eq!(pet.drawn_frame(), pet.clips["GAZE_UP"].0);
         look(&mut pet, 0.0, 1.0);
-        assert_eq!(pet.drawn_frame(), pet.clips["GAZE_DOWN"].0 + 3);
-        look(&mut pet, 0.0, 2.5);
-        assert_eq!(pet.drawn_frame(), pet.frame);
+        assert_eq!(pet.drawn_frame(), pet.clips["GAZE_DOWN"].0);
 
-        look(&mut pet, -1.0, 0.0);
         pet.toggle_cursor_awareness();
         assert_eq!(pet.drawn_frame(), pet.frame);
         assert!(!look(&mut pet, -1.0, 0.0));
@@ -1837,6 +1965,197 @@ mod reaction_tests {
         assert_eq!(pet.action, "IDLE");
     }
 
+    #[test]
+    fn hard_landing_rests_window_jumps_for_thirty_minutes() {
+        const REST: i64 = 30 * 60_000;
+        let ready = |pet: &mut Pet| {
+            pet.settings.gravity = true;
+            pet.settings.platforms = true;
+            pet.settings.window_jumps = true;
+            pet.settings.roam = true;
+            pet.settings.hard_landing = true;
+            pet.locked = false;
+            pet.can_window_jump()
+        };
+        // Returns the time he touched down.
+        let drop = |pet: &mut Pet, high: bool| {
+            pet.settings.hard_landing = true;
+            pet.settings.platforms = false;
+            let height = if high {
+                pet.floor_y() - f64::from(pet.bounds.top)
+            } else {
+                35.0
+            };
+            pet.y = pet.floor_y() - height;
+            pet.launch(0.0, 0.0, false);
+            while pet.flying {
+                pet.now += 16;
+                pet.fly(16);
+            }
+            pet.now
+        };
+
+        let mut pet = standing();
+        assert!(ready(&mut pet));
+        land(&mut pet, false);
+        assert!(ready(&mut pet));
+
+        let first = drop(&mut pet, true);
+        assert!(!ready(&mut pet));
+        pet.now = first + REST - 1;
+        assert!(!ready(&mut pet));
+        pet.now = first + REST;
+        assert!(ready(&mut pet));
+
+        let first = drop(&mut pet, true);
+        pet.now += REST / 2;
+        let second = drop(&mut pet, true);
+        pet.now = first + REST;
+        assert!(!ready(&mut pet));
+        pet.settings.hard_landing = false;
+        assert!(pet.can_window_jump());
+        pet.settings.hard_landing = true;
+        pet.now = second + REST;
+        assert!(ready(&mut pet));
+    }
+
+    /// What he shows in one step of the dizzy orbit.
+    fn orbit(pet: &Pet, step: usize) -> usize {
+        let (first, last) = pet.clips["EAR_TWITCH"];
+        flop_frame(pet.durations.len(), last - first + 1, step % 16)
+    }
+
+    fn step_frame(pet: &mut Pet) {
+        pet.now = pet.next;
+        pet.advance();
+    }
+
+    /// Plays the flop up to its last pose.
+    fn flop(pet: &mut Pet) {
+        let (first, last) = pet.clips["SIT_D"];
+        while pet.frame < last {
+            assert!((first..last).contains(&pet.drawn_frame()));
+            step_frame(pet);
+        }
+    }
+
+    /// The last pose and two laps from step 2, which leave him about to draw it again.
+    fn check_cycles(pet: &mut Pet) {
+        let last = pet.clips["SIT_D"].1;
+        if pet.drawn_frame() == last {
+            assert_eq!(pet.next - pet.now, 100);
+            step_frame(pet);
+        }
+        for i in 0..32 {
+            assert_eq!((pet.action, pet.frame), ("SIT_D", last));
+            assert_eq!(pet.drawn_frame(), orbit(pet, 2 + i), "step {i}");
+            assert_eq!(pet.next - pet.now, 50);
+            // A flop that ends wakes him for that too.
+            if pet.until == 0 || pet.next <= pet.until {
+                assert_eq!(pet.schedule(), 50);
+            }
+            step_frame(pet);
+        }
+    }
+
+    /// Runs a flop with every frame on time and returns the drawn frames up to
+    /// getting up.
+    fn until_up(pet: &mut Pet) -> Vec<usize> {
+        let mut drawn = vec![pet.drawn_frame()];
+        while pet.action == "SIT_D" {
+            pet.now = pet.next.min(pet.until);
+            tick(pet);
+            if pet.action == "SIT_D" {
+                if pet.now >= pet.next {
+                    pet.advance();
+                }
+                drawn.push(pet.drawn_frame());
+            }
+        }
+        assert_eq!(pet.action, "STAND_D");
+        assert_eq!(pet.drawn_frame(), pet.clips["STAND_D"].0);
+        drawn
+    }
+
+    #[test]
+    fn dizzy_flop_gets_up_in_step_with_the_orbit() {
+        let mut pet = standing();
+        pet.settings.platforms = false;
+        pet.y = f64::from(pet.bounds.top);
+        pet.launch(0.0, 0.0, false);
+        while pet.flying {
+            pet.now += 16;
+            pet.fly(16);
+        }
+        let sit = pet.clips["SIT_D"].0;
+        let drawn = until_up(&mut pet);
+        // 1800 ms from the fourth pose. The sixth stands in for steps 0 and 1.
+        assert_eq!(drawn.len(), 33);
+        assert_eq!(drawn[..3], [sit + 3, sit + 4, sit + 5]);
+        for (i, &frame) in drawn.iter().enumerate().skip(3) {
+            assert_eq!(frame, orbit(&pet, i - 1), "step {i}");
+        }
+        assert_eq!(drawn.last(), Some(&orbit(&pet, 15)));
+        finish(&mut pet);
+        assert_eq!(pet.action, "EMBARRASSED");
+
+        let mut pet = standing();
+        click(&mut pet);
+        click(&mut pet);
+        let drawn = until_up(&mut pet);
+        // 2100 ms from the first pose.
+        assert_eq!(drawn.len(), 36);
+        assert_eq!(drawn[..6], std::array::from_fn::<_, 6, _>(|i| sit + i));
+        for (i, &frame) in drawn.iter().enumerate().skip(6) {
+            assert_eq!(frame, orbit(&pet, i - 4), "step {i}");
+        }
+        assert_eq!(drawn.last(), Some(&orbit(&pet, 15)));
+        finish(&mut pet);
+        assert_eq!(pet.action, "IDLE");
+    }
+
+    #[test]
+    fn dizzy_flop_keeps_orbiting_until_interrupted() {
+        let mut pet = standing();
+        pet.react("SIT_D");
+        flop(&mut pet);
+        step_frame(&mut pet);
+        step_frame(&mut pet);
+        step_frame(&mut pet);
+        // A second flop starts over.
+        pet.react("SIT_D");
+        assert_eq!(pet.drawn_frame(), pet.clips["SIT_D"].0);
+        flop(&mut pet);
+        check_cycles(&mut pet);
+
+        // A late tick keeps its beat, and a stall does not make it hurry.
+        for (late, wait) in [(20, 30), (500, 50)] {
+            let before = pet.drawn_frame();
+            pet.now = pet.next + late;
+            pet.advance();
+            assert_eq!(pet.drawn_frame(), before + 1);
+            assert_eq!(pet.next - pet.now, wait);
+        }
+
+        // A held pose has no end, and input still interrupts it.
+        pet.locked = true;
+        pet.play("SIT_D", 0, 0);
+        flop(&mut pet);
+        check_cycles(&mut pet);
+        check_cycles(&mut pet);
+        click(&mut pet);
+        assert_eq!(pet.action, "JUMP");
+        assert_eq!(pet.drawn_frame(), pet.frame);
+
+        pet.react("SIT_D");
+        flop(&mut pet);
+        step_frame(&mut pet);
+        pet.press(10, 10);
+        pet.motion(30, 10);
+        assert_eq!(pet.action, "PICKUP");
+        assert_eq!(pet.drawn_frame(), pet.frame);
+    }
+
     fn peeking() -> Pet {
         let mut pet = standing();
         for _ in 0..620 {
@@ -2026,6 +2345,483 @@ mod reaction_tests {
             }
             tick(&mut pet);
             assert_eq!(pet.action, "LAPTOP", "{action}");
+        }
+    }
+
+    /// One 100 ms step with the pointer at a point on the screen.
+    fn step(pet: &mut Pet, point: POINT) {
+        pet.now += 100;
+        if !pet.observe_cursor(Some(point))
+            && !pet.tick_automatic(|| 0, || 12)
+            && pet.now >= pet.next
+        {
+            pet.advance();
+        }
+    }
+
+    /// A pointer that keeps moving beside him.
+    struct Wiggle(POINT, POINT, bool);
+
+    impl Wiggle {
+        fn new(pet: &Pet) -> Self {
+            Self(pointer(pet, 1.0, 0.0), pointer(pet, 1.2, 0.0), false)
+        }
+
+        fn step(&mut self, pet: &mut Pet) {
+            self.2 = !self.2;
+            step(pet, if self.2 { self.0 } else { self.1 });
+        }
+
+        fn run(&mut self, pet: &mut Pet, ms: i64) {
+            for _ in 0..ms / 100 {
+                self.step(pet);
+            }
+        }
+    }
+
+    fn perched_pet() -> Pet {
+        let mut pet = standing();
+        pet.physics.perch = std::ptr::dangling_mut();
+        pet.play("IDLE", 0, 0);
+        pet
+    }
+
+    #[test]
+    fn watching_holds_the_first_pose_and_releases_it_to_the_loop() {
+        let mut pet = standing();
+        let (first, _) = pet.clips["IDLE"];
+        for _ in 0..4 {
+            pet.advance();
+        }
+        let near = pointer(&pet, 1.0, 0.0);
+        step(&mut pet, near);
+        assert_eq!(pet.frame, first);
+        assert_eq!(pet.drawn_frame(), pet.clips["GAZE_RIGHT"].0);
+        for _ in 0..20 {
+            step(&mut pet, near);
+            if pet.action == "IDLE" {
+                assert_eq!(pet.frame, first);
+            }
+        }
+        pet.play("IDLE", 0, 0);
+        // Over his visor he looks ahead and still holds still.
+        let over = pointer(&pet, -0.05, 0.0);
+        step(&mut pet, over);
+        step(&mut pet, over);
+        assert_eq!((pet.frame, pet.drawn_frame()), (first, first));
+
+        let away = pointer(&pet, 3.0, 0.0);
+        step(&mut pet, near);
+        for _ in 0..10 {
+            step(&mut pet, away);
+            assert!(pet.watching_since().is_some());
+            assert_eq!(pet.drawn_frame(), pet.clips["GAZE_RIGHT"].0);
+        }
+        assert_eq!(pet.frame, first);
+        // The loop restarts from the pose it was held on.
+        step(&mut pet, away);
+        assert!(pet.watching_since().is_none());
+        assert_eq!((pet.frame, pet.drawn_frame()), (first + 1, first + 1));
+    }
+
+    #[test]
+    fn nothing_idle_is_decided_while_he_watches_or_as_he_stops() {
+        for seed in 0..40 {
+            let mut pet = standing();
+            pet.seed = seed;
+            pet.decision = pet.now;
+            let mut wiggle = Wiggle::new(&pet);
+            for _ in 0..140 {
+                wiggle.step(&mut pet);
+                assert!(
+                    matches!(pet.action, "IDLE" | "CURIOUS" | "BLINK" | "EAR_TWITCH"),
+                    "{seed}: {}",
+                    pet.action
+                );
+            }
+            let away = pointer(&pet, 3.0, 0.0);
+            for _ in 0..19 {
+                step(&mut pet, away);
+                assert!(matches!(pet.action, "IDLE" | "BLINK"), "{seed}");
+            }
+            assert!(pet.watching_since().is_none());
+        }
+    }
+
+    #[test]
+    fn he_blinks_and_twitches_while_watching() {
+        for (seed, details) in (0..20).flat_map(|seed| [(seed, true), (seed, false)]) {
+            let mut pet = standing();
+            pet.seed = seed;
+            pet.settings.idle_details = details;
+            let mut wiggle = Wiggle::new(&pet);
+            wiggle.step(&mut pet);
+            let since = pet.watching_since().unwrap();
+            let (mut blinks, mut twitches) = (vec![since], vec![since]);
+            let mut previous = pet.action;
+            for _ in 0..1200 {
+                wiggle.step(&mut pet);
+                assert_ne!(pet.action, "GLITCH");
+                let gaze = pet.clips["GAZE_RIGHT"].0;
+                match pet.action {
+                    "IDLE" => assert_eq!(pet.drawn_frame(), gaze),
+                    "BLINK" if pet.frame == pet.clips["BLINK"].1 => {
+                        assert_eq!(pet.drawn_frame(), gaze);
+                    }
+                    "BLINK" => assert_eq!(pet.drawn_frame(), pet.frame),
+                    "EAR_TWITCH" => {
+                        let offset = pet.frame - pet.clips["EAR_TWITCH"].0;
+                        assert_eq!(pet.drawn_frame(), pet.durations.len() + 4 + offset);
+                    }
+                    _ => (),
+                }
+                if pet.action != previous {
+                    match pet.action {
+                        "BLINK" => blinks.push(pet.now),
+                        "EAR_TWITCH" => twitches.push(pet.now),
+                        _ => (),
+                    }
+                    previous = pet.action;
+                }
+            }
+            // A blink can wait for a twitch to end, and the other way round.
+            let spaced = |times: &[i64], low, high| {
+                times
+                    .windows(2)
+                    .all(|pair| (low..=high).contains(&(pair[1] - pair[0])))
+            };
+            assert!(
+                blinks.len() > 10 && spaced(&blinks, 4000, 8600),
+                "{blinks:?}"
+            );
+            if details {
+                assert!(twitches.len() > 3 && spaced(&twitches, 15_000, 30_600));
+            } else {
+                assert_eq!(twitches.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn parked_pointer_is_forgotten_until_it_moves() {
+        let mut pet = standing();
+        let near = pointer(&pet, 1.0, 0.0);
+        for _ in 0..150 {
+            step(&mut pet, near);
+        }
+        assert!(pet.watching_since().is_some());
+        step(&mut pet, near);
+        assert!(pet.watching_since().is_none());
+
+        // Decisions and the loop come back.
+        pet.play("IDLE", 0, 0);
+        pet.decision = pet.now;
+        step(&mut pet, near);
+        assert!(pet.decision > pet.now + 1000 || pet.action != "IDLE");
+        decided(&mut pet, "WALK", 3000);
+        for _ in 0..20 {
+            pet.x += 2.0;
+            step(&mut pet, near);
+            assert_eq!(pet.action, "WALK");
+        }
+        for action in ["IDLE", "BLINK", "SNEEZE"] {
+            pet.play(action, 0, 0);
+            pet.decision = i64::MAX;
+            for _ in 0..20 {
+                step(&mut pet, near);
+            }
+            assert!(pet.watching_since().is_none(), "{action}");
+        }
+        pet.play("IDLE", 0, 0);
+        let moved = POINT {
+            x: near.x + pet.w() / 5,
+            y: near.y,
+        };
+        step(&mut pet, moved);
+        assert!(pet.watching_since().is_some());
+
+        // A menu or press makes him look again.
+        for _ in 0..160 {
+            step(&mut pet, moved);
+        }
+        assert!(pet.watching_since().is_none());
+        pet.play("IDLE", 0, 0);
+        pet.menu_opened();
+        pet.menu_open = false;
+        step(&mut pet, moved);
+        assert!(pet.watching_since().is_some());
+
+        // Rest still comes with the pointer beside him.
+        pet.tick_automatic(|| 60_000, || 12);
+        assert_eq!((pet.action, pet.watching_since()), ("SIT", None));
+    }
+
+    /// Starts an activity the way an idle decision does.
+    fn decided(pet: &mut Pet, action: &'static str, duration: i64) {
+        pet.play(action, duration, 0);
+        pet.mark_ambient();
+    }
+
+    /// A point a number of widths to the right of the visor, at its height.
+    fn from_visor(pet: &Pet, widths: f64) -> POINT {
+        let width = f64::from(pet.w());
+        let visor = if pet.facing < 0 { 44.5 } else { 35.5 };
+        POINT {
+            x: (pet.x + width * (visor / 80.0 + widths)).round() as i32,
+            y: (pet.y + f64::from(pet.h()) * 28.0 / 68.0).round() as i32,
+        }
+    }
+
+    const AMBIENT: [(&str, i64); 6] = [
+        ("WALK", 60_000),
+        ("BOX", 4200),
+        ("SIT", 5000),
+        ("SNEEZE", 0),
+        ("REBOOT", 0),
+        ("CURIOUS", 0),
+    ];
+
+    #[test]
+    fn idle_decisions_are_marked_for_interruption() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..200 {
+            let mut pet = standing();
+            pet.seed = seed;
+            pet.settings.window_jumps = false;
+            pet.decide_idle(0);
+            if pet.action != "IDLE" {
+                assert!(pet.behavior.ambient && pet.cursor_eligible());
+                seen.insert(pet.action);
+            }
+        }
+        assert!(AMBIENT.iter().all(|(action, _)| seen.contains(action)));
+    }
+
+    #[test]
+    fn a_close_pointer_interrupts_idle_activities_at_once() {
+        for (action, duration) in AMBIENT {
+            let mut pet = standing();
+            decided(&mut pet, action, duration);
+            let far = from_visor(&pet, 1.51);
+            for _ in 0..4 {
+                pet.now += 100;
+                assert!(!pet.observe_cursor(Some(far)));
+                assert_eq!(pet.action, action);
+            }
+            let near = from_visor(&pet, 1.49);
+            let facing = pet.facing;
+            pet.now += 100;
+            assert!(pet.observe_cursor(Some(near)), "{action}");
+            // He turns and reacts only after the usual dwell.
+            assert_eq!(pet.facing, facing);
+            if action == "SIT" {
+                assert_eq!((pet.action, pet.watching_since()), ("STAND", None));
+                finish(&mut pet);
+                step(&mut pet, near);
+            }
+            assert_eq!(pet.action, "IDLE", "{action}");
+            assert!(pet.watching_since().is_some());
+            assert_eq!(pet.frame, pet.clips["IDLE"].0);
+            assert_ne!(pet.drawn_frame(), pet.frame);
+            for _ in 0..3 {
+                step(&mut pet, near);
+            }
+            assert_eq!(pet.action, "CURIOUS", "{action}");
+        }
+    }
+
+    #[test]
+    fn parked_pointer_annoyance_and_setting_off_interrupt_nothing() {
+        for (action, duration) in AMBIENT {
+            let unmoved = |mut pet: Pet, near| {
+                decided(&mut pet, action, duration);
+                for _ in 0..4 {
+                    pet.now += 100;
+                    assert!(!pet.observe_cursor(Some(near)));
+                    assert_eq!((pet.action, pet.watching_since()), (action, None));
+                }
+            };
+            let mut pet = standing();
+            let near = from_visor(&pet, 1.0);
+            for _ in 0..160 {
+                step(&mut pet, near);
+            }
+            assert!(pet.watching_since().is_none());
+            unmoved(pet, near);
+            let mut pet = standing();
+            annoy(&mut pet);
+            unmoved(pet, near);
+            let mut pet = standing();
+            pet.toggle_cursor_awareness();
+            unmoved(pet, near);
+        }
+    }
+
+    #[test]
+    fn previews_and_held_poses_play_on() {
+        for action in ["SNEEZE", "REBOOT", "CURIOUS", "WAG", "EMBARRASSED"] {
+            let mut pet = standing();
+            let near = from_visor(&pet, 1.0);
+            pet.react(action);
+            for _ in 0..3 {
+                step(&mut pet, near);
+                assert_eq!((pet.action, pet.watching_since()), (action, None));
+            }
+        }
+        for action in ["BOX", "WALK", "SIT", "SNEEZE"] {
+            let mut pet = standing();
+            let near = from_visor(&pet, 1.0);
+            pet.locked = true;
+            pet.play(action, 0, 0);
+            for _ in 0..4 {
+                pet.now += 100;
+                assert!(!pet.observe_cursor(Some(near)));
+                assert_eq!(pet.action, action);
+            }
+        }
+    }
+
+    #[test]
+    fn hesitating_at_an_edge_is_called_off() {
+        let mut pet = perched_pet();
+        let near = from_visor(&pet, -1.0);
+        let edge = |pet: &mut Pet| {
+            pet.play("EDGE", 0, 0);
+            pet.edge_jump = true;
+        };
+        edge(&mut pet);
+        pet.now += 100;
+        assert!(pet.observe_cursor(Some(near)));
+        assert_eq!((pet.action, pet.edge_jump), ("PERCH", false));
+        for _ in 0..30 {
+            pet.now += 100;
+            pet.observe_cursor(Some(near));
+            pet.advance();
+            assert!(pet.perched() && !pet.flying);
+            assert_eq!(pet.action, "PERCH");
+        }
+        // The preview of the same clip has no hop to call off.
+        let mut pet = standing();
+        pet.react("EDGE");
+        step(&mut pet, near);
+        assert_eq!(pet.action, "EDGE");
+    }
+
+    #[test]
+    fn a_walk_stops_as_soon_as_he_notices() {
+        let mut pet = standing();
+        decided(&mut pet, "WALK", 60_000);
+        let near = from_visor(&pet, 1.0);
+        step(&mut pet, near);
+        assert_eq!(pet.action, "IDLE");
+        assert_eq!(pet.frame, pet.clips["IDLE"].0);
+        assert!(pet.watching_since().is_some());
+        assert_ne!(pet.drawn_frame(), pet.frame);
+    }
+
+    #[test]
+    fn on_a_ledge_he_stays_put_without_turning() {
+        let mut pet = perched_pet();
+        let near = pointer(&pet, -1.0, 0.0);
+        let other = pointer(&pet, -1.2, 0.0);
+        decided(&mut pet, "WALK", 60_000);
+        let facing = pet.facing;
+        step(&mut pet, near);
+        assert_eq!((pet.action, pet.facing), ("PERCH", facing));
+        pet.decision = pet.now;
+        let mut frames = std::collections::HashSet::new();
+        for i in 0..140 {
+            step(&mut pet, if i % 2 == 0 { other } else { near });
+            assert_eq!((pet.action, pet.facing), ("PERCH", facing));
+            assert_eq!(pet.drawn_frame(), pet.frame);
+            frames.insert(pet.frame);
+        }
+        assert!(frames.len() > 1);
+        assert!(pet.decision > pet.now);
+    }
+
+    #[test]
+    fn annoyance_setting_and_held_pose_keep_the_full_loop() {
+        let loops = |mut pet: Pet, facing| {
+            let near = pointer(&pet, 1.0, 0.0);
+            let first = pet.frame;
+            for i in 1..=5 {
+                step(&mut pet, near);
+                assert_eq!(pet.drawn_frame(), first + i);
+                assert!(pet.watching_since().is_none());
+            }
+            assert_eq!(pet.facing, facing);
+        };
+        let mut pet = standing();
+        annoy(&mut pet);
+        loops(pet, -1);
+        let mut pet = standing();
+        pet.toggle_cursor_awareness();
+        loops(pet, 1);
+        let mut pet = standing();
+        pet.locked = true;
+        loops(pet, 1);
+    }
+
+    #[test]
+    fn everything_else_still_interrupts_watching() {
+        let watching = || {
+            let mut pet = standing();
+            Wiggle::new(&pet).run(&mut pet, 2000);
+            pet.play("IDLE", 0, 0);
+            assert!(pet.watching_since().is_some());
+            pet
+        };
+        let mut pet = watching();
+        pet.music_playing = true;
+        tick(&mut pet);
+        assert_eq!((pet.action, pet.watching_since()), ("MUSIC_DJ", None));
+        let mut pet = watching();
+        for _ in 0..10 {
+            pet.now += 60;
+            pet.key();
+        }
+        tick(&mut pet);
+        assert_eq!((pet.action, pet.watching_since()), ("LAPTOP", None));
+        let mut pet = watching();
+        pat(&mut pet);
+        assert!(pet.watching_since().is_none());
+        let mut pet = watching();
+        click(&mut pet);
+        assert_eq!((pet.action, pet.watching_since()), ("JUMP", None));
+        let mut pet = watching();
+        pet.press(10, 10);
+        pet.motion(30, 10);
+        assert_eq!((pet.action, pet.watching_since()), ("PICKUP", None));
+        let mut pet = watching();
+        pet.menu_opened();
+        assert!(pet.watching_since().is_none());
+        pet.advance();
+        assert_eq!(pet.frame, pet.clips["IDLE"].0 + 1);
+    }
+
+    #[test]
+    fn circling_is_not_cut_off_by_a_decision() {
+        for seed in 0..20 {
+            let mut pet = standing();
+            pet.seed = seed;
+            pet.decision = pet.now + 500;
+            let center = pointer(&pet, 0.0, 0.0);
+            let radius = 0.6 * f64::from(pet.w());
+            for i in 0..60 {
+                let angle = (30.0 * f64::from(i)).to_radians();
+                step(
+                    &mut pet,
+                    POINT {
+                        x: center.x + (radius * angle.cos()).round() as i32,
+                        y: center.y + (radius * angle.sin()).round() as i32,
+                    },
+                );
+                if pet.action == "DIZZY" {
+                    break;
+                }
+            }
+            assert_eq!(pet.action, "DIZZY", "{seed}");
         }
     }
 }

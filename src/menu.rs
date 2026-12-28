@@ -118,6 +118,7 @@ impl Pet {
         }
         self.stop_fetch();
         self.clear_climb();
+        self.reset_cursor_tracking();
         self.flying = false;
         self.detach(false);
         let pt = cursor();

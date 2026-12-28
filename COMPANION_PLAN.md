@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -63,6 +63,37 @@ All eight reactions are wired in. The reviewed artwork is now the master and the
 - Previews are under **Animations → Reactions**.
 - Formatting, strict Clippy, 70 Rust tests, the release build, native self-test, restart, audio endpoint and the hard, soft and seated drops passed.
 - **Not verified.** Gesture thresholds with a real mouse, 1× and 3× playback in the running app, mixed-DPI displays and idle CPU cost.
+
+### Watching the pointer · v0.7.1
+
+In v0.7.0 the visor moved but the idle loop kept bobbing him and closing his eyes, and idle decisions could walk him away.
+
+| Stage | When | Behavior |
+|---|---|---|
+| Notice | Within 1.5 sprite widths | Interrupt the current idle action, hold the first idle pose and look at the pointer |
+| Engage | After 250 ms | Turn, and play CURIOUS at most every 8 seconds |
+| Watch | While it moves by 0.1 widths or more | No idle decisions or glitch. Blink every 4–8 seconds. Twitch an ear every 15–30 seconds with Idle details on. |
+| Lose interest | Still for 15 seconds | Resume normal idle until it moves again |
+| Let go | Beyond 2 widths | Keep looking for 1 second, then resume the loop from its first frame |
+
+- Interrupted at once: walks, box, short naps (he stands up first), sneeze, reboot, random curious ears, the walk up to a window climb and the pause before a ledge hop. Only when he started them himself. Previews, held poses, Fetch, signals, music, typing, rest, pats and anything in the air or on a wall play on.
+- Pointer movement is measured on the screen, so his own walking and turning do not count.
+- Ear twitches keep the gaze by combining the two existing clips in memory. No artwork changed.
+- On a window he stops walking and holds decisions. Looking needs the `PERCH_GAZE` clips below.
+- Annoyed, he turns away and keeps his normal loop. A held Idle pose also keeps its loop.
+- Timings and the movement threshold still need playtesting with a real pointer. The ledge behavior is only tested with a simulated perch.
+
+### Window jumps after a hard landing · v0.7.1
+
+A hard landing stops automatic window jumps and side climbs for 30 minutes. Another hard landing restarts the wait. Manual perching, dragging, ledge walks and hopping down still work. It follows **Hard landing reactions** and is kept in memory only.
+
+### Dizzy flop loop · v0.7.1
+
+SIT_D froze on its last frame after 0.3 seconds of stars. It now repeats an 800 ms lap of sixteen 50 ms steps until he gets up, for hard landings, double-clicks and the held pose. The user chose this version ("A quick") from a preview of three.
+
+The app builds the sixteen frames in memory from SIT_D pixels. Two stars circle his head on an oval, the swirl eye turns a quarter every 100 ms, and he nods between the bodies of SIT_D frames 4 and 5 (counted from 0). The impact dust is left out. No artwork changed.
+
+He stays down 1,800 ms after a hard landing (was 1,600) and 2,100 ms after a double-click (was 2,200), so STAND_D continues the orbit. Change either only in steps of 800 ms.
 
 ### Optional sprites for a later version
 

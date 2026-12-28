@@ -701,6 +701,52 @@ mod tests {
     }
 
     #[test]
+    fn a_close_pointer_leaves_signal_animations_alone() {
+        for (signal, action) in [(Signal::Failed, "REBOOT"), (Signal::Waiting, "CURIOUS")] {
+            // Also when an idle decision had already started the same animation.
+            for decided in [false, true] {
+                let mut pet = pet();
+                if decided {
+                    pet.play(action, 0, 0);
+                    pet.mark_ambient();
+                }
+                pet.signal(signal, 1);
+                run(&mut pet, 100);
+                let point = windows_sys::Win32::Foundation::POINT {
+                    x: pet.x as i32 + pet.w() * 3 / 2,
+                    y: pet.y as i32 + pet.h() * 28 / 68,
+                };
+                for _ in 0..4 {
+                    pet.now += 100;
+                    assert!(!pet.observe_cursor(Some(point)));
+                    assert_eq!(pet.action, action);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn signals_end_watching() {
+        for signal in [Signal::Working, Signal::Waiting] {
+            let mut pet = pet();
+            let point = windows_sys::Win32::Foundation::POINT {
+                x: pet.x as i32 + pet.w() * 3 / 2,
+                y: pet.y as i32 + pet.h() * 28 / 68,
+            };
+            // Through to the curious reaction, which a waiting signal also shows.
+            for _ in 0..4 {
+                pet.now += 100;
+                pet.observe_cursor(Some(point));
+            }
+            assert_eq!(pet.action, "CURIOUS");
+            assert!(pet.watching_since().is_some());
+            pet.signal(signal, 1);
+            run(&mut pet, 100);
+            assert!(pet.watching_since().is_none());
+        }
+    }
+
+    #[test]
     fn clear_affects_only_its_sender() {
         let mut pet = pet();
         pet.signal(Signal::Working, 1);

@@ -14,6 +14,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 mod climb;
 
+/// How long after a hard landing he will not jump to windows by himself.
+const HARD_LANDING_REST_MS: i64 = 30 * 60_000;
+
 #[derive(Default)]
 pub struct Physics {
     pub perch: HWND,
@@ -22,6 +25,8 @@ pub struct Physics {
     sleepy: bool,
     bounced: bool,
     hard: bool,
+    /// When the rest after a hard landing ends. Not saved.
+    jump_rest_until: i64,
     vx: f64,
     vy: f64,
     apex: f64,
@@ -598,6 +603,7 @@ impl Pet {
             self.flying = false;
             if self.physics.hard {
                 self.hard_landing_mood();
+                self.physics.jump_rest_until = self.now + HARD_LANDING_REST_MS;
             }
             self.protect_landing();
             if self.physics.sleepy {
@@ -605,7 +611,8 @@ impl Pet {
                 self.play("STARTLE", 0, 0);
             } else if self.physics.hard && self.settings.hard_landing && !self.locked {
                 self.suppress_keys();
-                self.play("SIT_D", 1600, 3);
+                // Timed to the dizzy orbit, so that getting up does not jump.
+                self.play("SIT_D", behavior::HARD_FLOP_MS, 3);
                 self.remember_hard_landing();
             } else {
                 self.play("PICKUP", 0, 21);
@@ -676,6 +683,7 @@ impl Pet {
             && !self.flying
             && !self.menu_open
             && !self.hidden
+            && !(self.settings.hard_landing && self.now < self.physics.jump_rest_until)
     }
 
     pub fn try_window_jump(&mut self) -> bool {

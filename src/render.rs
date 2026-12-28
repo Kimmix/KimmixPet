@@ -15,6 +15,125 @@ fn scale_map(map: &mut Vec<usize>, w: i32, h: i32, facing: i32) {
     }
 }
 
+/// The gaze clips, in the order of the frames that combine them with an ear twitch.
+pub(crate) const GAZE_CLIPS: [&str; 4] = ["GAZE_LEFT", "GAZE_RIGHT", "GAZE_UP", "GAZE_DOWN"];
+
+/// Index of an in-memory frame that joins a twitching ear with a gaze. They follow
+/// the sheet's frames.
+pub(crate) fn twitch_gaze_frame(sheet: usize, twitch: usize, gaze: usize, offset: usize) -> usize {
+    sheet + gaze * twitch + offset
+}
+
+/// The yellow star's centre at each step of the dizzy orbit. The pink star is half
+/// a turn ahead.
+const ORBIT: [(usize, usize); 16] = [
+    (44, 21),
+    (49, 21),
+    (53, 22),
+    (54, 23),
+    (53, 23),
+    (49, 24),
+    (44, 24),
+    (39, 24),
+    (33, 24),
+    (28, 24),
+    (24, 23),
+    (23, 23),
+    (24, 22),
+    (28, 21),
+    (33, 21),
+    (38, 21),
+];
+
+/// Index of an in-memory frame of the dizzy orbit. They follow the twitch and gaze
+/// frames.
+pub(crate) fn flop_frame(sheet: usize, twitch: usize, step: usize) -> usize {
+    debug_assert!(step < ORBIT.len());
+    twitch_gaze_frame(sheet, twitch, GAZE_CLIPS.len(), step)
+}
+
+/// The pixels of the swirl eye, which are red, inside a box around it.
+fn swirl(
+    frame: &[u32],
+    xs: std::ops::RangeInclusive<usize>,
+    ys: std::ops::RangeInclusive<usize>,
+) -> Vec<(usize, usize, u32)> {
+    let mut found = Vec::new();
+    for y in ys {
+        for x in xs.clone() {
+            let c = frame[y * 80 + x];
+            if c >> 24 != 0 && (c >> 16 & 0xff) > 220 && (c >> 8 & 0xff) < 140 {
+                found.push((x, y, c));
+            }
+        }
+    }
+    found
+}
+
+/// One step of the stars circling his head. He nods through the middle half of a
+/// lap, and his swirl eye turns a quarter every other step.
+fn orbit_frame(frames: &[Vec<u32>], sit: usize, step: usize) -> Vec<u32> {
+    let high = (4..12).contains(&step);
+    let mut pixels = frames[sit + if high { 4 } else { 5 }].clone();
+    // The old stars. SIT_D[4] has hair on row 26 next to them, and landing dust.
+    pixels[..26 * 80].fill(0);
+    let row_26 = if high { 41..46 } else { 0..80 };
+    pixels[26 * 80..][row_26].fill(0);
+    if high {
+        let dust = [
+            (11, 59, 1),
+            (66, 59, 1),
+            (13, 62, 4),
+            (64, 62, 4),
+            (60, 65, 5),
+        ];
+        for (x, y, width) in dust {
+            pixels[y * 80 + x..][..width].fill(0);
+        }
+    }
+    let low_swirl = swirl(&frames[sit + 5], 40..=46, 43..=48);
+    let old = if high {
+        swirl(&frames[sit + 4], 39..=46, 40..=46)
+    } else {
+        low_swirl.clone()
+    };
+    for (x, y, _) in old {
+        pixels[y * 80 + x] = 0xff00_0000;
+    }
+    // Turned about its centre, then aligned by its lowest row to clear the mouth.
+    let turned: Vec<(isize, isize, u32)> = low_swirl
+        .into_iter()
+        .map(|(x, y, c)| {
+            let mut offset = (x as isize - 43, y as isize - 46);
+            for _ in 0..step / 2 % 4 {
+                offset = (-offset.1, offset.0);
+            }
+            (offset.0, offset.1, c)
+        })
+        .collect();
+    let lift = 2 - turned.iter().map(|p| p.1).max().unwrap_or(2);
+    let (cx, cy) = if high { (42, 44) } else { (43, 46) };
+    for (x, y, c) in turned {
+        pixels[((cy + y + lift) * 80 + cx + x) as usize] = c;
+    }
+    let colour = |x: usize, y: usize| frames[sit + 3][y * 80 + x];
+    let (yellow, pink, centre) = (colour(24, 19), colour(52, 22), colour(24, 21));
+    for (x, y, width) in [(32, 22, 4), (41, 23, 3)] {
+        pixels[y * 80 + x..][..width].fill(yellow);
+    }
+    let mut stars = [(ORBIT[step], yellow), (ORBIT[(step + 8) % 16], pink)];
+    // The nearer star, lower on the screen, is drawn last.
+    stars.sort_by_key(|&((x, y), _)| (y, x));
+    for ((x, y), arm) in stars {
+        for d in 0..5 {
+            pixels[y * 80 + x + d - 2] = arm;
+            pixels[(y + d - 2) * 80 + x] = arm;
+        }
+        pixels[y * 80 + x] = centre;
+    }
+    pixels
+}
+
 pub struct Renderer {
     frames: Vec<Vec<u32>>,
     pet: Surface,
@@ -74,6 +193,35 @@ impl Renderer {
                     pixels.push(a << 24 | c(0) << 16 | c(1) << 8 | c(2));
                 }
             }
+            frames.push(pixels);
+        }
+        // The ear and the visor never share a pixel, so the gaze can stay on
+        // through a twitch.
+        let clip = |name| {
+            let tag = data.meta.tags.iter().find(|tag| tag.name == name);
+            tag.map(|tag| (tag.from, tag.to))
+                .ok_or_else(|| format!("Missing animation {name}"))
+        };
+        let idle = clip("IDLE")?.0;
+        let (first, last) = clip("EAR_TWITCH")?;
+        for gaze in GAZE_CLIPS {
+            let look = clip(gaze)?.0;
+            for twitch in first..=last {
+                let pixels = (0..frames[idle].len())
+                    .map(|i| {
+                        if frames[look][i] != frames[idle][i] {
+                            frames[look][i]
+                        } else {
+                            frames[twitch][i]
+                        }
+                    })
+                    .collect();
+                frames.push(pixels);
+            }
+        }
+        let sit = clip("SIT_D")?.0;
+        for step in 0..ORBIT.len() {
+            let pixels = orbit_frame(&frames, sit, step);
             frames.push(pixels);
         }
         Ok(Self {
@@ -430,6 +578,91 @@ fn scaled_maps_stay_inside_the_sprite() {
                 assert!(map.iter().all(|&i| i < 80 * 68));
                 assert_eq!((map[0], map[map.len() - 1]), (first, last));
             }
+        }
+    }
+}
+
+#[test]
+fn twitch_frames_keep_both_the_ear_and_the_visor() {
+    let p = Pet::new();
+    // SAFETY: the renderer only creates memory device contexts here.
+    let renderer = unsafe { Renderer::new() }.unwrap();
+    let frames = &renderer.frames;
+    let (first, last) = p.clips["EAR_TWITCH"];
+    let count = last - first + 1;
+    // The steps of the dizzy orbit come last.
+    assert_eq!(
+        frames.len(),
+        p.durations.len() + GAZE_CLIPS.len() * count + ORBIT.len()
+    );
+    let idle = &frames[p.clips["IDLE"].0];
+    for (gaze, name) in GAZE_CLIPS.iter().enumerate() {
+        let look = &frames[p.clips[name].0];
+        for offset in 0..count {
+            let composite = &frames[twitch_gaze_frame(p.durations.len(), count, gaze, offset)];
+            let twitch = &frames[first + offset];
+            for i in 0..idle.len() {
+                let (visor, ear) = (look[i] != idle[i], twitch[i] != idle[i]);
+                assert!(!(visor && ear), "{name} overlaps the twitch");
+                assert_eq!(composite[i], if visor { look[i] } else { twitch[i] });
+            }
+        }
+    }
+}
+
+#[test]
+fn dizzy_orbit_matches_the_chosen_preview() {
+    let p = Pet::new();
+    // SAFETY: the renderer only creates memory device contexts here.
+    let renderer = unsafe { Renderer::new() }.unwrap();
+    let frames = &renderer.frames;
+    let (ear_first, ear_last) = p.clips["EAR_TWITCH"];
+    let count = ear_last - ear_first + 1;
+    // FNV-1a of each step of the preview.
+    let expected: [u64; 16] = [
+        0xd994a8aecca2ebc2,
+        0xb8b1ba7b01a1a029,
+        0xf0ba98eadbbd4357,
+        0x9fa86a8f5f4196e7,
+        0xf045882781e7ce1f,
+        0x90df77e579e19c1b,
+        0x170226a44fb038d2,
+        0xc70a87987acbec9a,
+        0x21937bd80adcd8c4,
+        0xe26949a1351e1f67,
+        0x30a41862f3268551,
+        0x80761b6625480519,
+        0xfdc8b135fed0e7f9,
+        0xe71fe4dfde359615,
+        0xdf175a301db55230,
+        0x727f00c47944bb47,
+    ];
+    for (step, expected) in expected.into_iter().enumerate() {
+        let frame = &frames[flop_frame(p.durations.len(), count, step)];
+        let hash = frame.iter().fold(0xcbf29ce484222325_u64, |h, &v| {
+            (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
+        });
+        assert_eq!(hash, expected, "step {step}");
+    }
+    // Getting up starts on step 0 as the sheet draws it, which is STAND_D[0]. Only
+    // the front star differs, being one pixel further on there.
+    let first = &frames[flop_frame(p.durations.len(), count, 0)];
+    let sit = &frames[p.clips["SIT_D"].0 + 5];
+    assert!(*sit == frames[p.clips["STAND_D"].0]);
+    for i in (0..first.len()).filter(|&i| first[i] != sit[i]) {
+        let (x, y) = (i % 80, i / 80);
+        assert!((30..=35).contains(&x) && (22..=26).contains(&y), "{x}, {y}");
+    }
+
+    // No star jumps or turns back, the last step to the first included.
+    for step in 0..16 {
+        for half in [0, 8] {
+            let (a, b) = (ORBIT[(step + half) % 16], ORBIT[(step + half + 1) % 16]);
+            assert!(a.0.abs_diff(b.0) <= 6 && a.1.abs_diff(b.1) <= 1, "{step}");
+            // Always the same way round the middle of the orbit, doubled.
+            let from = (2 * a.0 as i32 - 77, 2 * a.1 as i32 - 45);
+            let to = (2 * b.0 as i32 - 77, 2 * b.1 as i32 - 45);
+            assert!(from.0 * to.1 - from.1 * to.0 > 0, "{step}");
         }
     }
 }

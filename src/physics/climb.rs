@@ -107,6 +107,17 @@ impl Pet {
         self.physics.climb.is_some()
     }
 
+    /// Still walking up to the window, before he has gripped it.
+    pub fn approaching_climb(&self) -> bool {
+        matches!(
+            self.physics.climb,
+            Some(Climb {
+                phase: Phase::Approach,
+                ..
+            })
+        )
+    }
+
     pub fn climb_desktop_position(&self) -> Option<(f64, f64)> {
         self.physics.climb.map(|climb| climb.desktop)
     }
@@ -493,6 +504,37 @@ impl Pet {
             self.tick_climb(16);
         }
         require(false, "climb reaches requested phase")
+    }
+}
+
+#[test]
+fn a_close_pointer_stops_the_approach_but_not_a_climb() {
+    for phase in [Phase::Approach, Phase::Grip(40.0)] {
+        let mut pet = Pet::new();
+        pet.test = true;
+        pet.now = 10_000;
+        pet.x = f64::from(pet.bounds.left + 300);
+        pet.y = pet.floor_y();
+        pet.physics.climb = Some(Climb {
+            window: null_mut(),
+            process: 0,
+            display: null_mut(),
+            side: Side::Left,
+            corner: POINT { x: 0, y: 0 },
+            phase,
+            desktop: (pet.x, pet.y),
+        });
+        pet.play(phase.action(), 0, 0);
+        let near = POINT {
+            x: pet.x as i32 + pet.w() * 3 / 2,
+            y: pet.y as i32 + pet.h() * 28 / 68,
+        };
+        let approach = matches!(phase, Phase::Approach);
+        assert_eq!(pet.approaching_climb(), approach);
+        assert_eq!(pet.observe_cursor(Some(near)), approach);
+        assert_eq!(pet.climbing(), !approach);
+        assert_eq!(pet.action, if approach { "IDLE" } else { "CLIMB" });
+        assert_eq!((pet.y, pet.flying), (pet.floor_y(), false));
     }
 }
 

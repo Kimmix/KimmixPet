@@ -1,4 +1,5 @@
 use super::Pet;
+use crate::awareness::{WATCH_BLINK_MS, WATCH_GRACE_MS, WATCH_TWITCH_MS};
 
 #[derive(Default)]
 pub struct Details {
@@ -6,6 +7,10 @@ pub struct Details {
     twitch: i64,
     glitch: i64,
     peek: i64,
+    /// The watch that the two deadlines below belong to.
+    watch: Option<i64>,
+    watch_blink: i64,
+    watch_twitch: i64,
 }
 
 pub fn is_detail(action: &str) -> bool {
@@ -32,7 +37,13 @@ impl Pet {
     // Retain deadlines over short walks. Expired deadlines during other activities
     // are discarded so an interruption never queues a burst of reactions.
     pub fn idle_detail(&mut self) -> bool {
-        if !self.settings.idle_details || self.audit || self.menu_open || self.action != "IDLE" {
+        if self.audit || self.menu_open || self.action != "IDLE" {
+            return false;
+        }
+        if let Some(since) = self.watching_since() {
+            return self.watching_detail(since);
+        }
+        if !self.settings.idle_details {
             return false;
         }
         let blink = self.details.blink;
@@ -52,12 +63,9 @@ impl Pet {
             return false;
         }
         let due = |deadline| deadline > 0 && (0..=400).contains(&(self.now - deadline));
-        // The glitch outlasts the margin above and is kept for when nobody is near.
+        // The glitch outlasts the margin above.
         let (first, last) = self.clips["GLITCH"];
-        if due(glitch)
-            && left >= self.durations[first..=last].iter().sum::<i64>()
-            && !self.watching_pointer()
-        {
+        if due(glitch) && left >= self.durations[first..=last].iter().sum::<i64>() {
             self.play("GLITCH", 0, 0);
         } else if due(twitch) {
             self.play("EAR_TWITCH", 0, 0);
@@ -67,6 +75,36 @@ impl Pet {
             return false;
         }
         true
+    }
+
+    /// The held pose has no blinks of its own, so they come even with details off.
+    fn watching_detail(&mut self, since: i64) -> bool {
+        if self.details.watch != Some(since) {
+            self.details.watch = Some(since);
+            self.details.watch_blink = since + self.watch_delay(WATCH_BLINK_MS);
+            self.details.watch_twitch = since + self.watch_delay(WATCH_TWITCH_MS);
+        }
+        // Missed ones are dropped. One that waits for the other stays due.
+        if self.now - self.details.watch_blink > WATCH_GRACE_MS {
+            self.details.watch_blink = self.now + self.watch_delay(WATCH_BLINK_MS);
+        }
+        if self.now - self.details.watch_twitch > WATCH_GRACE_MS {
+            self.details.watch_twitch = self.now + self.watch_delay(WATCH_TWITCH_MS);
+        }
+        if self.now >= self.details.watch_blink {
+            self.details.watch_blink = self.now + self.watch_delay(WATCH_BLINK_MS);
+            self.play("BLINK", 0, 0);
+        } else if self.settings.idle_details && self.now >= self.details.watch_twitch {
+            self.details.watch_twitch = self.now + self.watch_delay(WATCH_TWITCH_MS);
+            self.play("EAR_TWITCH", 0, 0);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn watch_delay(&mut self, (low, high): (i32, i32)) -> i64 {
+        i64::from(self.rng(low, high))
     }
 
     /// Opens an eye now and then while he holds the automatic daytime nap.
