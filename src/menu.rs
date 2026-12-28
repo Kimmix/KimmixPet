@@ -302,7 +302,11 @@ impl Pet {
             }
             74..=77 => {
                 if !self.flying {
-                    self.react(DETAILS[id - 74].0);
+                    let action = match DETAILS[id - 74].0 {
+                        "EAR_TWITCH" if self.perched() => "PERCH_EAR_TWITCH",
+                        action => action,
+                    };
+                    self.react(action);
                 }
             }
             78..=88 => {
@@ -311,6 +315,7 @@ impl Pet {
                     let action = match REACTIONS[id - 78].0 {
                         "GAZE_LEFT" if self.facing < 0 => "GAZE_RIGHT",
                         "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
+                        "WAG" if self.perched() => "PERCH_WAG",
                         action => action,
                     };
                     // On a ledge he looks around without standing up.
@@ -509,6 +514,25 @@ fn gaze_previews_on_a_window_stay_seated() {
             assert!(p.perched());
             assert_eq!(p.action, "PERCH", "{tag}");
         }
+    }
+}
+
+#[test]
+fn wag_and_twitch_previews_on_a_window_stay_seated() {
+    let mut p = Pet::new();
+    p.test = true;
+    let wag = 78 + REACTIONS.iter().position(|r| r.0 == "WAG").unwrap();
+    let twitch = 74 + DETAILS.iter().position(|r| r.0 == "EAR_TWITCH").unwrap();
+    for (id, shown) in [(wag, "PERCH_WAG"), (twitch, "PERCH_EAR_TWITCH")] {
+        p.sit_for_test();
+        unsafe { p.select(id, &[]) };
+        assert_eq!((p.action, p.locked), (shown, false));
+        let (first, last) = p.clips[shown];
+        for _ in first..=last {
+            p.advance();
+        }
+        assert!(p.perched());
+        assert_eq!((p.action, p.frame), ("PERCH", p.clips["PERCH"].0 + 1));
     }
 }
 

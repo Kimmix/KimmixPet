@@ -1,11 +1,11 @@
 use crate::{
     Pet,
     awareness::{Awareness, Gaze, Step},
-    details::is_standing_one_shot,
+    details::{is_seated_one_shot, is_standing_one_shot},
     gesture::{Gesture, Gestures},
     mood::{Event, IdleChoice, Mood},
     native,
-    render::{GAZE_CLIPS, PERCH_GAZE_CLIPS, flop_frame, twitch_gaze_frame},
+    render::{GAZE_CLIPS, PERCH_GAZE_CLIPS, flop_frame, perch_twitch_frame, twitch_gaze_frame},
 };
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -108,7 +108,7 @@ impl Pet {
         // Attention carries over between the animations that he can watch from.
         if !matches!(
             action,
-            "IDLE" | "PERCH" | "WALK" | "BLINK" | "EAR_TWITCH" | "GLITCH"
+            "IDLE" | "PERCH" | "WALK" | "BLINK" | "EAR_TWITCH" | "PERCH_EAR_TWITCH" | "GLITCH"
         ) {
             self.suspend_cursor_awareness();
         }
@@ -128,6 +128,10 @@ impl Pet {
         }
         if action == "IDLE" && self.perched() {
             action = "PERCH";
+        }
+        // The standing pat would not fit a window ledge.
+        if action == "PAT" && self.perched() {
+            action = "PERCH_PAT";
         }
         self.check_landing_transition(action);
         if self.action != action {
@@ -189,14 +193,17 @@ impl Pet {
 
     /// Whether a follow-up reaction would leave the current activity alone.
     fn ambient_reaction_allowed(&self) -> bool {
+        self.quiet_for_reaction() && !self.perched() && (self.floor_y() - self.y).abs() < 1.0
+    }
+
+    /// Whether nothing else asks for him, standing or seated.
+    fn quiet_for_reaction(&self) -> bool {
         self.settings.idle_details
             && !self.audit
             && !self.locked
             && !self.menu_open
             && !self.hidden
             && !self.flying
-            && !self.perched()
-            && (self.floor_y() - self.y).abs() < 1.0
             && !self.signal_pending()
             && !self.typing()
             && !(self.music_playing && is_music(&self.settings.music))
@@ -247,6 +254,12 @@ impl Pet {
                 index,
                 self.frame - first,
             ),
+            "PERCH_EAR_TWITCH" => perch_twitch_frame(
+                self.durations.len(),
+                last - first + 1,
+                index,
+                self.frame - first,
+            ),
             _ => self.frame,
         }
     }
@@ -289,24 +302,39 @@ impl Pet {
                 self.play("IDLE", 0, 0);
                 self.decision = deadline;
             }
+            // Both clips show PERCH's first pose, so the loop goes on from its second.
+            "PERCH_WAG" | "PERCH_EAR_TWITCH" if self.perched() => {
+                let deadline = self.decision;
+                let twitch = self.action == "PERCH_EAR_TWITCH";
+                self.play("PERCH", 0, 1);
+                // A preview can outlast the decision, which then starts over.
+                if twitch && deadline > self.now {
+                    self.decision = deadline;
+                }
+            }
             "EDGE" if self.edge_jump && self.perched() => self.hop(),
             "FALL" | "PANIC" | "DOZE" if self.flying => self.show_frame(first),
-            "PAT" | "PICKUP" => {
-                let patted = self.action == "PAT" && self.behavior.pat_pending;
+            "PAT" | "PERCH_PAT" | "PICKUP" => {
+                let patted = self.action != "PICKUP" && self.behavior.pat_pending;
                 if patted {
                     self.mood_event(Event::PatCompleted);
                 }
+                let wags = patted && !(self.settings.mood && self.behavior.mood.annoyed());
                 let action = if self.locked {
                     self.return_pose
-                } else if patted
-                    && self.ambient_reaction_allowed()
-                    && !(self.settings.mood && self.behavior.mood.annoyed())
-                {
+                } else if wags && self.perched() && self.quiet_for_reaction() {
+                    "PERCH_WAG"
+                } else if wags && self.ambient_reaction_allowed() {
                     "WAG"
                 } else {
                     "IDLE"
                 };
-                self.play(action, 0, 0);
+                // The seated pat shows PERCH's first pose too.
+                if self.action == "PERCH_PAT" && action == "IDLE" && self.perched() {
+                    self.play("PERCH", 0, 1);
+                } else {
+                    self.play(action, 0, 0);
+                }
             }
             "STAND_D" if self.behavior.sore && self.ambient_reaction_allowed() => {
                 self.play("EMBARRASSED", 0, 0);
@@ -716,7 +744,7 @@ impl Pet {
         self.settings.cursor_awareness
             && (matches!(
                 self.action,
-                "IDLE" | "PERCH" | "BLINK" | "EAR_TWITCH" | "GLITCH"
+                "IDLE" | "PERCH" | "BLINK" | "EAR_TWITCH" | "PERCH_EAR_TWITCH" | "GLITCH"
             ) || matches!(self.action, "CURIOUS" | "DUCK" | "DIZZY")
                 && self.behavior.cursor_reaction
                 || self.ambient_activity())
@@ -1058,7 +1086,7 @@ impl Pet {
             return;
         }
         // Without gravity a walk would take him off the window.
-        let seated = self.action == "PERCH" || PERCH_GAZE_CLIPS.contains(&self.action);
+        let seated = self.action == "PERCH" || is_seated_one_shot(self.action);
         if !seated || !self.physics_enabled() {
             return;
         }
@@ -1154,7 +1182,7 @@ impl Pet {
     }
 
     pub fn begin_pickup(&mut self) {
-        if !self.flying && self.locked && !matches!(self.action, "PAT" | "PICKUP") {
+        if !self.flying && self.locked && !matches!(self.action, "PAT" | "PERCH_PAT" | "PICKUP") {
             self.return_pose = self.action;
         }
         self.flying = false;
@@ -1239,7 +1267,7 @@ impl Pet {
         pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 563 && pet.clips.len() == 49,
+            pet.durations.len() == 599 && pet.clips.len() == 52,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
@@ -1786,7 +1814,8 @@ mod reaction_tests {
             pet.now += 50;
             pet.stroke(x, 27.0);
         }
-        assert_eq!(pet.action, "PAT");
+        let shown = if pet.perched() { "PERCH_PAT" } else { "PAT" };
+        assert_eq!(pet.action, shown);
     }
 
     fn click(pet: &mut Pet) {
@@ -1960,12 +1989,12 @@ mod reaction_tests {
             finish(&mut pet);
             assert_eq!(pet.action, "IDLE", "{name}");
         }
-        // The wag is drawn standing, so it would not fit a window ledge.
+        // The standing wag would not fit a window ledge, which has its own.
         let mut pet = standing();
         pat(&mut pet);
         pet.physics.perch = std::ptr::dangling_mut();
         finish(&mut pet);
-        assert_eq!(pet.action, "PERCH");
+        assert_eq!(pet.action, "PERCH_WAG");
         let mut pet = standing();
         // A held pose takes him back without wagging.
         pet.locked = true;
@@ -2394,6 +2423,8 @@ mod reaction_tests {
             "LAPTOP_DOZE",
             "EMBARRASSED",
             "GLITCH",
+            "PERCH_WAG",
+            "PERCH_EAR_TWITCH",
         ] {
             let mut pet = standing();
             pet.react(action);
@@ -2931,7 +2962,10 @@ mod reaction_tests {
         }
         let mut pet = perched_pet();
         brush(&mut pet, 50, &[(30.0, 27.0), (40.0, 27.0), (30.0, 27.0)]);
-        assert_eq!(pet.action, "PAT");
+        assert_eq!(pet.action, "PERCH_PAT");
+        // A stray push does not cut the petting short.
+        nudge(&mut pet, 30.0);
+        assert_eq!(pet.action, "PERCH_PAT");
     }
 
     #[test]
@@ -2993,6 +3027,210 @@ mod reaction_tests {
         assert_eq!(pet.action, "WALK");
         click(&mut pet);
         assert_eq!(pet.action, "JUMP");
+    }
+
+    #[test]
+    fn a_pat_on_a_window_earns_a_seated_wag() {
+        let mut pet = perched_pet();
+        let first = pet.clips["PERCH"].0;
+        pat(&mut pet);
+        finish(&mut pet);
+        assert_eq!(pet.action, "PERCH_WAG");
+        finish(&mut pet);
+        assert_eq!((pet.action, pet.frame), ("PERCH", first + 1));
+
+        type Block = fn(&mut Pet);
+        let blocks: [Block; 3] = [
+            annoy,
+            |p| p.settings.idle_details = false,
+            |p| p.locked = true,
+        ];
+        for block in blocks {
+            let mut pet = perched_pet();
+            block(&mut pet);
+            pat(&mut pet);
+            finish(&mut pet);
+            assert!(!matches!(pet.action, "PERCH_WAG" | "WAG"));
+        }
+
+        // A hard landing is only embarrassing on the floor.
+        let mut pet = perched_pet();
+        pet.play("SIT_D", 1600, 3);
+        pet.remember_hard_landing();
+        get_up(&mut pet);
+        finish(&mut pet);
+        assert_eq!(pet.action, "PERCH");
+    }
+
+    #[test]
+    fn petting_on_a_window_stays_seated() {
+        // Every action that takes a stroke, then one preview from the menu.
+        for action in [
+            "IDLE",
+            "PERCH_GAZE_UP",
+            "PERCH_WAG",
+            "PERCH_EAR_TWITCH",
+            "WALK",
+            "LAPTOP",
+            "LAPTOP_DOZE",
+            "MUSIC_DJ",
+            "AGENT_TYPE",
+            "SNEEZE",
+        ] {
+            let mut pet = perched_pet();
+            pet.play(action, 0, 0);
+            pat(&mut pet);
+        }
+        let mut pet = perched_pet();
+        pet.react("PAT");
+        assert_eq!(pet.action, "PERCH_PAT");
+        // A preview is not a pat.
+        finish(&mut pet);
+        assert_eq!(pet.action, "PERCH");
+        assert_eq!(pet.behavior.mood, Default::default());
+
+        // A real pat counts once, as it ends.
+        let mut pet = perched_pet();
+        let first = pet.clips["PERCH"].0;
+        pat(&mut pet);
+        assert_eq!(pet.behavior.mood, Default::default());
+        finish(&mut pet);
+        assert_eq!(pet.action, "PERCH_WAG");
+        let mut expected = crate::mood::Mood::default();
+        expected.update(pet.now, true, Some(Event::PatCompleted));
+        assert_eq!(pet.behavior.mood, expected);
+
+        // Without a wag he goes on with the loop, and a held pose comes back.
+        let mut pet = perched_pet();
+        pet.settings.idle_details = false;
+        pat(&mut pet);
+        finish(&mut pet);
+        assert_eq!((pet.action, pet.frame), ("PERCH", first + 1));
+        pet.locked = true;
+        pet.play("LAPTOP", 0, 0);
+        pat(&mut pet);
+        finish(&mut pet);
+        assert_eq!(pet.action, "LAPTOP");
+
+        let mut pet = perched_pet();
+        pat(&mut pet);
+        pet.detach(true);
+        assert_eq!((pet.action, pet.perched()), ("IDLE", false));
+        finish_loop(&mut pet);
+        assert_eq!(pet.action, "IDLE");
+        let mut pet = perched_pet();
+        pet.locked = true;
+        pet.play("LAPTOP", 0, 0);
+        pat(&mut pet);
+        pet.detach(true);
+        assert_eq!(pet.action, "LAPTOP");
+        let mut pet = perched_pet();
+        pat(&mut pet);
+        click(&mut pet);
+        assert_eq!(pet.action, "JUMP");
+    }
+
+    /// Plays a standing loop round once.
+    fn finish_loop(pet: &mut Pet) {
+        for _ in 0..20 {
+            pet.advance();
+        }
+    }
+
+    /// Runs a seated pet, in view of a moving pointer or not, and returns when each
+    /// twitch started.
+    fn seated_twitches(pet: &mut Pet, ms: i64, watched: bool) -> Vec<i64> {
+        let points = [pointer(pet, 1.0, 0.0), pointer(pet, 1.2, 0.0)];
+        let first = pet.clips["PERCH"].0;
+        let mut times = Vec::new();
+        for i in 0..ms / 33 {
+            pet.now += 33;
+            if watched {
+                pet.observe_cursor(Some(points[usize::from(i % 8 < 4)]));
+            }
+            let (action, offset) = (pet.action, pet.frame.wrapping_sub(first));
+            tick(pet);
+            if pet.action == "PERCH_EAR_TWITCH" && action == "PERCH" {
+                assert!(offset == 0 || offset == 8, "{offset}");
+                times.push(pet.now);
+            }
+            if pet.now >= pet.next {
+                pet.advance();
+            }
+            assert!(matches!(pet.action, "PERCH" | "PERCH_EAR_TWITCH"));
+            assert_eq!(pet.decision, i64::MAX);
+        }
+        times
+    }
+
+    #[test]
+    fn he_twitches_an_ear_on_a_window() {
+        for seed in 0..5 {
+            for (watched, low, high) in [(false, 45_000, 91_500), (true, 15_000, 31_500)] {
+                let mut pet = perched_pet();
+                pet.seed = seed;
+                pet.decision = i64::MAX;
+                let times = seated_twitches(&mut pet, 600_000, watched);
+                assert!(times.len() > 4, "{times:?}");
+                assert!(
+                    times
+                        .windows(2)
+                        .all(|pair| (low..=high).contains(&(pair[1] - pair[0]))),
+                    "{times:?}"
+                );
+            }
+        }
+        let mut pet = perched_pet();
+        pet.decision = i64::MAX;
+        pet.settings.idle_details = false;
+        assert!(seated_twitches(&mut pet, 200_000, false).is_empty());
+        assert!(seated_twitches(&mut pet, 100_000, true).is_empty());
+    }
+
+    #[test]
+    fn his_eye_follows_the_pointer_through_a_seated_twitch() {
+        for (facing, gaze) in [(1, 0), (-1, 1)] {
+            let mut pet = perched_pet();
+            pet.facing = facing;
+            let near = pointer(&pet, -1.0, 0.0);
+            step(&mut pet, near);
+            pet.play("PERCH_EAR_TWITCH", 0, 0);
+            let first = pet.frame;
+            for offset in 0..4 {
+                assert_eq!(
+                    (pet.action, pet.frame),
+                    ("PERCH_EAR_TWITCH", first + offset)
+                );
+                assert_eq!(
+                    pet.drawn_frame(),
+                    perch_twitch_frame(pet.durations.len(), 4, gaze, offset)
+                );
+                assert_eq!(pet.facing, facing);
+                pet.now = pet.next;
+                pet.observe_cursor(Some(near));
+                pet.advance();
+            }
+            assert_eq!(pet.action, "PERCH");
+            assert!(pet.watching_since().is_some());
+        }
+    }
+
+    #[test]
+    fn seated_clips_give_way_on_a_window() {
+        for action in ["PERCH_WAG", "PERCH_EAR_TWITCH"] {
+            let mut pet = perched_pet();
+            pet.react(action);
+            pet.detach(true);
+            assert_eq!((pet.action, pet.perched()), ("IDLE", false));
+            let mut pet = perched_pet();
+            pet.react(action);
+            click(&mut pet);
+            assert_eq!(pet.action, "JUMP");
+            let mut pet = perched_pet();
+            pet.react(action);
+            nudge(&mut pet, 30.0);
+            assert_eq!(pet.action, "WALK");
+        }
     }
 
     #[test]

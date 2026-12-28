@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -125,14 +125,27 @@ Rubbing the pointer back and forth over his lower body while he sits gets him up
 - Held poses stay put. There is no standing-on-a-window clip, so getting up there uses the existing walk.
 - The area and distances need playtesting with a real pointer.
 
+### Seated petting, tail wag and ear twitch · v0.8.1
+
+| Tag | Aseprite | JSON | Frame durations | Playback |
+|---|---:|---:|---|---|
+| `PERCH_WAG` | 564–571 | 563–570 | 8 × 90 | Once after PAT on a window, then PERCH |
+| `PERCH_EAR_TWITCH` | 572–575 | 571–574 | 80, 60, 80, 100 | Once from the first PERCH pose, then PERCH |
+| `PERCH_PAT` | 576–599 | 575–598 | 24 × 100 | Once, then PERCH_WAG or PERCH |
+
+- **Petting.** On a window he used to play the standing clip, with his feet in the wrong place. The seated one keeps the face, blush and hearts of PAT, dips the head one pixel under the hand and swings the seated tail. Body and legs stay still.
+- **Wag.** Built from the seated tail poses with the happy eyes of the standing wag. The legs stay still. It has the same conditions as the standing wag.
+- **Twitch.** The standing twitch moved to the seated head. It waits for PERCH frame 0 or 8, which are the same pose, so his legs do not jump. It uses the standing delays, 45–90 seconds or 15–30 while he watches the pointer, and keeps his gaze by combining the clips in memory.
+- All three end on the first seated pose, so the loop continues from its second frame. The wag and the twitch follow **Idle details**.
+- The seated blink was dropped. The PERCH loop keeps playing on a window and already blinks.
+- The original 563 frames, timings and tags are unchanged. The master now has 599 frames in 52 tags.
+
 ### Optional sprites for a later version
 
 The new standing clips do not fit the seated window pose, so these reactions are skipped on a window. Each needs matching seated art on the PERCH anchor. Suggested names, in priority order.
 
 | Tag | Frames | Notes |
 |---|---:|---|
-| `PERCH_WAG` | 8 | Tail wag after a pat |
-| `PERCH_BLINK`, `PERCH_EAR_TWITCH` | 4 + 4 | Seated versions of the v0.6.0 details |
 | `PERCH_EMBARRASSED` | 8 | After a hard landing on a window |
 | `PERCH_DUCK`, `PERCH_DIZZY` | 6 + 10 | Keep the seat planted |
 | `PERCH_GLITCH` | 6 | Visor only |

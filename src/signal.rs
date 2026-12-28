@@ -683,7 +683,16 @@ mod tests {
 
     #[test]
     fn signals_interrupt_reactions_and_block_follow_ups() {
-        for action in ["DUCK", "DIZZY", "WAG", "PEEK", "LAPTOP_DOZE", "GLITCH"] {
+        for action in [
+            "DUCK",
+            "DIZZY",
+            "WAG",
+            "PEEK",
+            "LAPTOP_DOZE",
+            "GLITCH",
+            "PERCH_WAG",
+            "PERCH_EAR_TWITCH",
+        ] {
             let mut pet = pet();
             pet.react(action);
             pet.signal(Signal::Waiting, 1);
@@ -698,6 +707,16 @@ mod tests {
         }
         pet.signal(Signal::Working, 1);
         assert_eq!(run(&mut pet, 5000), ["PAT", "IDLE", "LAPTOP"]);
+    }
+
+    #[test]
+    fn a_signal_waits_for_the_seated_pat() {
+        let mut pet = pet();
+        pet.sit_for_test();
+        pet.react("PAT");
+        pet.signal(Signal::Working, 1);
+        assert_eq!(run(&mut pet, 5000).first(), Some(&"PERCH_PAT"));
+        assert_eq!(pet.action, "LAPTOP");
     }
 
     #[test]

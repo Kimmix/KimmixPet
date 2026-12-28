@@ -1,4 +1,4 @@
-use crate::render::PERCH_GAZE_CLIPS;
+use crate::details::is_seated_one_shot;
 use crate::*;
 use std::collections::VecDeque;
 use std::mem::size_of;
@@ -374,7 +374,15 @@ impl Pet {
             self.dpi = self.display_factor(self.x as i32, self.y as i32);
             self.place();
         }
-        if self.action == "PERCH" || PERCH_GAZE_CLIPS.contains(&self.action) {
+        if self.action == "PERCH_PAT" {
+            // A held pose comes back, as after the pat.
+            let pose = if self.locked {
+                self.return_pose
+            } else {
+                "IDLE"
+            };
+            self.play(pose, 0, 0);
+        } else if self.action == "PERCH" || is_seated_one_shot(self.action) {
             self.play("IDLE", 0, 0);
         }
     }
@@ -454,7 +462,7 @@ impl Pet {
     }
 
     fn launch_toward(&mut self, vx: f64, vy: f64, sleepy: bool, skip: HWND, target: HWND) {
-        if self.locked && !matches!(self.action, "PICKUP" | "PAT" | "EDGE") {
+        if self.locked && !matches!(self.action, "PICKUP" | "PAT" | "PERCH_PAT" | "EDGE") {
             self.return_pose = self.action;
         }
         if sleepy {

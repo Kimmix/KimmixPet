@@ -32,6 +32,12 @@ pub(crate) fn twitch_gaze_frame(sheet: usize, twitch: usize, gaze: usize, offset
     sheet + gaze * twitch + offset
 }
 
+/// Index of an in-memory frame that joins a seated ear twitch with a gaze. They
+/// come last, after the dizzy orbit.
+pub(crate) fn perch_twitch_frame(sheet: usize, twitch: usize, gaze: usize, offset: usize) -> usize {
+    flop_frame(sheet, twitch, 0) + ORBIT.len() + twitch_gaze_frame(0, twitch, gaze, offset)
+}
+
 /// The yellow star's centre at each step of the dizzy orbit. The pink star is half
 /// a turn ahead.
 const ORBIT: [(usize, usize); 16] = [
@@ -231,6 +237,24 @@ impl Renderer {
         for step in 0..ORBIT.len() {
             let pixels = orbit_frame(&frames, sit, step);
             frames.push(pixels);
+        }
+        // The same for the seated twitch, which starts on PERCH's first pose.
+        let seat = clip("PERCH")?.0;
+        let (first, last) = clip("PERCH_EAR_TWITCH")?;
+        for gaze in PERCH_GAZE_CLIPS {
+            let look = clip(gaze)?.0;
+            for twitch in first..=last {
+                let pixels = (0..frames[seat].len())
+                    .map(|i| {
+                        if frames[look][i] != frames[seat][i] {
+                            frames[look][i]
+                        } else {
+                            frames[twitch][i]
+                        }
+                    })
+                    .collect();
+                frames.push(pixels);
+            }
         }
         Ok(Self {
             frames,
@@ -598,10 +622,10 @@ fn twitch_frames_keep_both_the_ear_and_the_visor() {
     let frames = &renderer.frames;
     let (first, last) = p.clips["EAR_TWITCH"];
     let count = last - first + 1;
-    // The steps of the dizzy orbit come last.
+    // The dizzy orbit and the seated twitches follow.
     assert_eq!(
         frames.len(),
-        p.durations.len() + GAZE_CLIPS.len() * count + ORBIT.len()
+        p.durations.len() + 2 * GAZE_CLIPS.len() * count + ORBIT.len()
     );
     let idle = &frames[p.clips["IDLE"].0];
     for (gaze, name) in GAZE_CLIPS.iter().enumerate() {
@@ -695,6 +719,32 @@ fn seated_gaze_frames_change_only_the_eye() {
                     (37..=50).contains(&x) && (30..=39).contains(&y),
                     "{name} {offset} at {x}, {y}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn seated_twitch_frames_keep_both_the_ear_and_the_visor() {
+    let p = Pet::new();
+    // SAFETY: the renderer only creates memory device contexts here.
+    let renderer = unsafe { Renderer::new() }.unwrap();
+    let frames = &renderer.frames;
+    let (first, last) = p.clips["PERCH_EAR_TWITCH"];
+    let count = last - first + 1;
+    let (ear_first, ear_last) = p.clips["EAR_TWITCH"];
+    assert_eq!(count, ear_last - ear_first + 1);
+    let seat = &frames[p.clips["PERCH"].0];
+    assert!(*seat == frames[last]);
+    for (gaze, name) in PERCH_GAZE_CLIPS.iter().enumerate() {
+        let look = &frames[p.clips[name].0];
+        for offset in 0..count {
+            let composite = &frames[perch_twitch_frame(p.durations.len(), count, gaze, offset)];
+            let twitch = &frames[first + offset];
+            for i in 0..seat.len() {
+                let (visor, ear) = (look[i] != seat[i], twitch[i] != seat[i]);
+                assert!(!(visor && ear), "{name} overlaps the twitch");
+                assert_eq!(composite[i], if visor { look[i] } else { twitch[i] });
             }
         }
     }

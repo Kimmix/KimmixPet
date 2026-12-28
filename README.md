@@ -8,7 +8,7 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 
 ## Controls
 
-- Click to jump at once, double-click to flop, drag and release to drop or throw. Rub back and forth over Kimmix's head to pat him. While he sits, nudge his bottom the same way and he gets up. On a window he walks a little way along it, away from the pointer. That needs gravity on.
+- Click to jump at once, double-click to flop, drag and release to drop or throw. Rub back and forth over Kimmix's head to pat him, standing or sitting on a window. While he sits, nudge his bottom the same way and he gets up. On a window he walks a little way along it, away from the pointer. That needs gravity on.
 - Right-click the sprite or tray icon to choose a size, preview animations, select music responses, change physics or perch on an eligible window. **Automatic** releases a held pose. Left-click the tray icon to bring Kimmix to the pointer's monitor.
 - **Physics** controls gravity, throwing, bounce, hard landings, window landings and targeted jumps. With gravity disabled Kimmix stays where you put him. After a hard landing Kimmix does not jump to or climb windows by himself for 30 minutes. You can still put him on one. Turning off **Hard landing reactions** or restarting ends the wait. **Perch on window** works independently. Kimmix leaves his perch when another window covers it for more than about a second.
 - **Start with Windows** is off by default. Turning it on adds Kimmix to your own Windows startup apps, using the location of the file you are running. Turn it on again if you move the file.
@@ -21,7 +21,7 @@ The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An inva
 ## Companion behavior
 
 - **Notice nearby pointer** lets an idle Kimmix turn toward the pointer and perk up after a short hover. Move away before approaching again. A stationary pointer does not keep him awake. When the pointer comes close he stops walking, napping, hiding in his box or any other idle action, stands still and follows it with his visor, blinking now and then. He loses interest after it has been still for 15 seconds, and looks again when it moves. On a window ledge he stops walking and follows it with his eye while his tail and legs keep moving, but he does not turn around. Rush the pointer at his head and he ducks. Circle it around him three times within six seconds and he gets dizzy.
-- **Idle details** adds occasional blinks and ear twitches, and a rare visor glitch while nothing is near. It also lets him wag his tail after a head pat, look embarrassed after a hard landing on the desktop floor, peek with one eye during a daytime rest, and nod off over the laptop when you pause after at least 20 seconds of typing. Preview the clips under **Animations** and **Animations → Reactions**.
+- **Idle details** adds occasional blinks and ear twitches, and a rare visor glitch while nothing is near. On a window the ear twitches too. It also lets him wag his tail after a head pat, on the desktop or on a window, look embarrassed after a hard landing on the desktop floor, peek with one eye during a daytime rest, and nod off over the laptop when you pause after at least 20 seconds of typing. Preview the clips under **Animations** and **Animations → Reactions**.
 - **React to recent play and pats** changes his idle choices during this session. Pats encourage him to stay nearby, finishing Fetch gives him energy, and repeated throws briefly make him less social. These effects fade. Turning mood off resets them.
 - **Play → Fetch** launches a ball on the current display. Use Automatic with Roam and gravity on while Kimmix is standing on the desktop floor. He chases the ball and brings it back. Choose **Stop Play** or pick him up to end the game. The ball lets clicks through.
 - **Physics → Climb window sides** is off by default. With Roam, gravity, window landings and window jumps enabled, Kimmix can occasionally climb a nearby unobstructed window edge and pull himself onto the ledge. Try a non-maximized window with its bottom near the desktop floor and room above and beside it.
@@ -102,7 +102,7 @@ To set up the hooks by hand instead, register one command hook for each of `User
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet.exe** with all 563 frames, 49 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 599 frames, 52 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1

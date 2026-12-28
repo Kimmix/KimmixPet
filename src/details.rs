@@ -1,5 +1,10 @@
 use super::Pet;
 use crate::awareness::{WATCH_BLINK_MS, WATCH_GRACE_MS, WATCH_TWITCH_MS};
+use crate::render::PERCH_GAZE_CLIPS;
+
+/// How late a seated twitch may be. He waits up to 8 frames of 130 ms for one of
+/// the two poses it starts from.
+const PERCH_TWITCH_GRACE_MS: i64 = 1500;
 
 #[derive(Default)]
 pub struct Details {
@@ -17,19 +22,21 @@ pub fn is_detail(action: &str) -> bool {
     matches!(action, "BLINK" | "EAR_TWITCH" | "GLITCH")
 }
 
+/// One-shots on the seated pose, which need a window under him.
+pub fn is_seated_one_shot(action: &str) -> bool {
+    PERCH_GAZE_CLIPS.contains(&action) || matches!(action, "PERCH_WAG" | "PERCH_EAR_TWITCH")
+}
+
 /// One-shots on the standing or seated pose, which give way to anything else.
 pub fn is_standing_one_shot(action: &str) -> bool {
     is_detail(action)
+        || is_seated_one_shot(action)
         || matches!(
             action,
             "GAZE_LEFT"
                 | "GAZE_RIGHT"
                 | "GAZE_UP"
                 | "GAZE_DOWN"
-                | "PERCH_GAZE_LEFT"
-                | "PERCH_GAZE_RIGHT"
-                | "PERCH_GAZE_UP"
-                | "PERCH_GAZE_DOWN"
                 | "DUCK"
                 | "DIZZY"
                 | "WAG"
@@ -41,7 +48,13 @@ impl Pet {
     // Retain deadlines over short walks. Expired deadlines during other activities
     // are discarded so an interruption never queues a burst of reactions.
     pub fn idle_detail(&mut self) -> bool {
-        if self.audit || self.menu_open || self.action != "IDLE" {
+        if self.audit || self.menu_open {
+            return false;
+        }
+        if self.action == "PERCH" {
+            return self.seated_twitch();
+        }
+        if self.action != "IDLE" {
             return false;
         }
         if let Some(since) = self.watching_since() {
@@ -83,11 +96,7 @@ impl Pet {
 
     /// The held pose has no blinks of its own, so they come even with details off.
     fn watching_detail(&mut self, since: i64) -> bool {
-        if self.details.watch != Some(since) {
-            self.details.watch = Some(since);
-            self.details.watch_blink = since + self.watch_delay(WATCH_BLINK_MS);
-            self.details.watch_twitch = since + self.watch_delay(WATCH_TWITCH_MS);
-        }
+        self.start_watch(since);
         // Missed ones are dropped. One that waits for the other stays due.
         if self.now - self.details.watch_blink > WATCH_GRACE_MS {
             self.details.watch_blink = self.now + self.watch_delay(WATCH_BLINK_MS);
@@ -104,6 +113,48 @@ impl Pet {
         } else {
             return false;
         }
+        true
+    }
+
+    fn start_watch(&mut self, since: i64) {
+        if self.details.watch != Some(since) {
+            self.details.watch = Some(since);
+            self.details.watch_blink = since + self.watch_delay(WATCH_BLINK_MS);
+            self.details.watch_twitch = since + self.watch_delay(WATCH_TWITCH_MS);
+        }
+    }
+
+    /// The only detail on a window, where the seated loop has its own blinks. It
+    /// starts from a pose with his legs where the twitch draws them.
+    fn seated_twitch(&mut self) -> bool {
+        if !self.settings.idle_details {
+            return false;
+        }
+        let watching = self.watching_since();
+        let deadline = match watching {
+            Some(since) => {
+                self.start_watch(since);
+                self.details.watch_twitch
+            }
+            None => self.details.twitch,
+        };
+        let missed = deadline == 0 || self.now - deadline > PERCH_TWITCH_GRACE_MS;
+        if !missed
+            && (self.now < deadline
+                || self.decision - self.now < 400
+                || !(self.frame - self.clips["PERCH"].0).is_multiple_of(8))
+        {
+            return false;
+        }
+        if watching.is_some() {
+            self.details.watch_twitch = self.now + self.watch_delay(WATCH_TWITCH_MS);
+        } else {
+            self.details.twitch = self.now + i64::from(self.rng(45000, 90001));
+        }
+        if missed {
+            return false;
+        }
+        self.play("PERCH_EAR_TWITCH", 0, 0);
         true
     }
 
@@ -165,6 +216,36 @@ mod tests {
         pet.begin_pickup();
         assert_eq!(pet.action, "PICKUP");
     }
+    #[test]
+    fn a_seated_twitch_waits_for_its_pose_and_is_dropped_when_missed() {
+        let mut pet = Pet::new();
+        pet.sit_for_test();
+        pet.now = 100_000;
+        pet.decision = i64::MAX;
+        let first = pet.clips["PERCH"].0;
+
+        pet.details.twitch = pet.now - 1600;
+        assert!(!pet.idle_detail());
+        assert!(pet.details.twitch >= pet.now + 45_000);
+
+        pet.details.twitch = pet.now;
+        pet.show_frame(first + 3);
+        assert!(!pet.idle_detail());
+        assert_eq!(pet.details.twitch, pet.now);
+        pet.now += 650;
+        pet.show_frame(first + 8);
+        assert!(pet.idle_detail());
+        assert_eq!(pet.action, "PERCH_EAR_TWITCH");
+
+        // Not right before a decision, which it would hold up.
+        pet.play("PERCH", 0, 0);
+        pet.decision = pet.now + 399;
+        pet.details.twitch = pet.now;
+        assert!(!pet.idle_detail());
+        pet.decision = pet.now + 400;
+        assert!(pet.idle_detail());
+    }
+
     #[test]
     fn glitch_waits_for_quiet_and_preserves_the_decision() {
         let mut pet = Pet::new();
@@ -232,6 +313,9 @@ mod tests {
             ("PERCH_GAZE_RIGHT", &[130; 16]),
             ("PERCH_GAZE_UP", &[130; 16]),
             ("PERCH_GAZE_DOWN", &[130; 16]),
+            ("PERCH_WAG", &[90; 8]),
+            ("PERCH_EAR_TWITCH", &[80, 60, 80, 100]),
+            ("PERCH_PAT", &[100; 24]),
             ("DUCK", &[60, 60, 120, 100, 80, 80]),
             ("DIZZY", &[100; 10]),
             ("WAG", &[90; 8]),
