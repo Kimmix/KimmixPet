@@ -11,7 +11,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 
 ## Playback and interaction
 
-- [x] Verify all 599 frames and 52 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. DJ, Chill, Dance and the five agent activities each loop through 16 frames. Laptop repeats its last four frames. Dramatic flop keeps its stars and wobble moving until he gets up, without replaying the impact dust. Mirror the right-facing walk when traveling left.
+- [x] Verify all 629 frames and 56 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. DJ, Chill, Dance and the five agent activities each loop through 16 frames. Laptop repeats its last four frames. Dramatic flop keeps its stars and wobble moving until he gets up, without replaying the impact dust. Mirror the right-facing walk when traveling left.
 - [x] Match the Windows double-click interval. A single click triggers Glitch jump at once and a second click interrupts it with Dramatic flop followed by Spring up. Drag starts pickup, loops while held and uses height-matched landing frames on a very short drag. Handle lost pointer capture and restore held poses after regular landings, including one picked from the menu during the fall.
 - [x] Trigger the head-pat reaction on a horizontal pass and reversal inside the head area. Restore the previous held pose or automatic desktop or seated animation afterward. Shuffle curious ears, sneeze and visor reboot once per cycle without adjacent repeats.
 - [ ] Preserve action priorities and transitions. Active clicks and held poses take precedence over music. Music takes precedence over rest, typing and roaming. Automatic rest begins after 60 seconds without input and uses the blanket from 10 pm to 6 am local time. Manual Walk remains available with Roam disabled.
@@ -31,6 +31,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 - [x] Check that on a window he looks in all four directions at the current frame of the seated loop, mirrored correctly, without turning, holding the loop or changing its timing.
 - [x] Check that nudging his lower body while he sits gets him up, on a window and on the desktop. Check that a pointer passing across, a held pose, an open menu and gravity off leave him seated.
 - [x] Check that petting him on a window plays the seated clip, never the standing one.
+- [x] Check the seated embarrassed recovery, cursor duck, dizzy reaction and visor glitch on a window, with the same settings and cooldowns as standing. Check that he never turns, that circling him is not taken for a pat or a nudge, and that standing clips do not play there.
 - [x] Check the seated tail wag after a pat on a window, and the seated ear twitch that starts only on the first pose of the loop and keeps his gaze. Check that both give way to a click, nudge, work signal or lost window.
 - [ ] Playtest watching, gaze, duck and dizzy thresholds with a real mouse, and review the new clips in the running app at 1× and 3×.
 - [x] Check that a hard landing pauses automatic window jumps for 30 minutes, that another one restarts the wait, and that soft landings and the setting being off do not.

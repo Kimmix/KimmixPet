@@ -692,6 +692,10 @@ mod tests {
             "GLITCH",
             "PERCH_WAG",
             "PERCH_EAR_TWITCH",
+            "PERCH_EMBARRASSED",
+            "PERCH_DUCK",
+            "PERCH_DIZZY",
+            "PERCH_GLITCH",
         ] {
             let mut pet = pet();
             pet.react(action);

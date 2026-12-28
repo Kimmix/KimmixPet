@@ -1,8 +1,7 @@
 use super::Pet;
 use crate::awareness::{WATCH_BLINK_MS, WATCH_GRACE_MS, WATCH_TWITCH_MS};
-use crate::render::PERCH_GAZE_CLIPS;
 
-/// How late a seated twitch may be. He waits up to 8 frames of 130 ms for one of
+/// How late a seated twitch or glitch may be. He waits up to 8 frames of 130 ms for one of
 /// the two poses it starts from.
 const PERCH_TWITCH_GRACE_MS: i64 = 1500;
 
@@ -22,9 +21,33 @@ pub fn is_detail(action: &str) -> bool {
     matches!(action, "BLINK" | "EAR_TWITCH" | "GLITCH")
 }
 
-/// One-shots on the seated pose, which need a window under him.
+/// The clips that are also drawn seated, each with its version for a window.
+const SEATED: [(&str, &str); 11] = [
+    ("GAZE_LEFT", "PERCH_GAZE_LEFT"),
+    ("GAZE_RIGHT", "PERCH_GAZE_RIGHT"),
+    ("GAZE_UP", "PERCH_GAZE_UP"),
+    ("GAZE_DOWN", "PERCH_GAZE_DOWN"),
+    ("PAT", "PERCH_PAT"),
+    ("WAG", "PERCH_WAG"),
+    ("EAR_TWITCH", "PERCH_EAR_TWITCH"),
+    ("DUCK", "PERCH_DUCK"),
+    ("DIZZY", "PERCH_DIZZY"),
+    ("EMBARRASSED", "PERCH_EMBARRASSED"),
+    ("GLITCH", "PERCH_GLITCH"),
+];
+
+/// What to play for a clip while he is on a window.
+pub fn seated_clip(action: &'static str) -> &'static str {
+    SEATED
+        .iter()
+        .find(|pair| pair.0 == action)
+        .map_or(action, |pair| pair.1)
+}
+
+/// One-shots on the seated pose, which need a window under him. The seated pat is
+/// not one, as the standing pat is not.
 pub fn is_seated_one_shot(action: &str) -> bool {
-    PERCH_GAZE_CLIPS.contains(&action) || matches!(action, "PERCH_WAG" | "PERCH_EAR_TWITCH")
+    action != "PERCH_PAT" && SEATED.iter().any(|pair| pair.1 == action)
 }
 
 /// One-shots on the standing or seated pose, which give way to anything else.
@@ -52,7 +75,7 @@ impl Pet {
             return false;
         }
         if self.action == "PERCH" {
-            return self.seated_twitch();
+            return self.seated_detail();
         }
         if self.action != "IDLE" {
             return false;
@@ -124,13 +147,31 @@ impl Pet {
         }
     }
 
-    /// The only detail on a window, where the seated loop has its own blinks. It
-    /// starts from a pose with his legs where the twitch draws them.
-    fn seated_twitch(&mut self) -> bool {
+    /// The details on a window, where the seated loop has its own blinks. They
+    /// start from a pose with his legs where their clips draw them.
+    fn seated_detail(&mut self) -> bool {
         if !self.settings.idle_details {
             return false;
         }
         let watching = self.watching_since();
+        let ready = (self.frame - self.clips["PERCH"].0).is_multiple_of(8);
+        let left = self.decision - self.now;
+        let missed = |now, deadline| deadline == 0 || now - deadline > PERCH_TWITCH_GRACE_MS;
+        // No glitch while he watches the pointer, as on the desktop.
+        if watching.is_none() {
+            let deadline = self.details.glitch;
+            let (first, last) = self.clips["PERCH_GLITCH"];
+            let fits = left >= self.durations[first..=last].iter().sum::<i64>();
+            let dropped = missed(self.now, deadline);
+            let starts = !dropped && self.now >= deadline && ready && fits;
+            if dropped || starts {
+                self.details.glitch = self.now + i64::from(self.rng(180_000, 480_001));
+            }
+            if starts {
+                self.play("PERCH_GLITCH", 0, 0);
+                return true;
+            }
+        }
         let deadline = match watching {
             Some(since) => {
                 self.start_watch(since);
@@ -138,12 +179,8 @@ impl Pet {
             }
             None => self.details.twitch,
         };
-        let missed = deadline == 0 || self.now - deadline > PERCH_TWITCH_GRACE_MS;
-        if !missed
-            && (self.now < deadline
-                || self.decision - self.now < 400
-                || !(self.frame - self.clips["PERCH"].0).is_multiple_of(8))
-        {
+        let dropped = missed(self.now, deadline);
+        if !dropped && (self.now < deadline || left < 400 || !ready) {
             return false;
         }
         if watching.is_some() {
@@ -151,7 +188,7 @@ impl Pet {
         } else {
             self.details.twitch = self.now + i64::from(self.rng(45000, 90001));
         }
-        if missed {
+        if dropped {
             return false;
         }
         self.play("PERCH_EAR_TWITCH", 0, 0);
@@ -247,6 +284,28 @@ mod tests {
     }
 
     #[test]
+    fn a_seated_glitch_comes_first_and_is_dropped_when_missed() {
+        let mut pet = Pet::new();
+        pet.sit_for_test();
+        pet.now = 500_000;
+        pet.decision = i64::MAX;
+        pet.details.glitch = pet.now - 1600;
+        assert!(!pet.idle_detail());
+        assert!(pet.details.glitch >= pet.now + 180_000);
+
+        (pet.details.glitch, pet.details.twitch) = (pet.now, pet.now);
+        // Too close to the next decision for the glitch, not for the twitch.
+        pet.decision = pet.now + 410;
+        assert!(pet.idle_detail());
+        assert_eq!(pet.action, "PERCH_EAR_TWITCH");
+        pet.play("PERCH", 0, 0);
+        pet.decision = i64::MAX;
+        pet.details.twitch = pet.now;
+        assert!(pet.idle_detail());
+        assert_eq!(pet.action, "PERCH_GLITCH");
+    }
+
+    #[test]
     fn glitch_waits_for_quiet_and_preserves_the_decision() {
         let mut pet = Pet::new();
         pet.play("IDLE", 0, 0);
@@ -316,6 +375,13 @@ mod tests {
             ("PERCH_WAG", &[90; 8]),
             ("PERCH_EAR_TWITCH", &[80, 60, 80, 100]),
             ("PERCH_PAT", &[100; 24]),
+            (
+                "PERCH_EMBARRASSED",
+                &[100, 100, 150, 200, 200, 150, 100, 100],
+            ),
+            ("PERCH_DUCK", &[60, 60, 120, 100, 80, 80]),
+            ("PERCH_DIZZY", &[100; 10]),
+            ("PERCH_GLITCH", &[60, 60, 60, 80, 60, 100]),
             ("DUCK", &[60, 60, 120, 100, 80, 80]),
             ("DIZZY", &[100; 10]),
             ("WAG", &[90; 8]),
