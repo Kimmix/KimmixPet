@@ -17,6 +17,14 @@ fn scale_map(map: &mut Vec<usize>, w: i32, h: i32, facing: i32) {
 
 /// The gaze clips, in the order of the frames that combine them with an ear twitch.
 pub(crate) const GAZE_CLIPS: [&str; 4] = ["GAZE_LEFT", "GAZE_RIGHT", "GAZE_UP", "GAZE_DOWN"];
+/// The same looks while he is seated on a window, in the same order. Each follows
+/// PERCH frame for frame.
+pub(crate) const PERCH_GAZE_CLIPS: [&str; 4] = [
+    "PERCH_GAZE_LEFT",
+    "PERCH_GAZE_RIGHT",
+    "PERCH_GAZE_UP",
+    "PERCH_GAZE_DOWN",
+];
 
 /// Index of an in-memory frame that joins a twitching ear with a gaze. They follow
 /// the sheet's frames.
@@ -663,6 +671,31 @@ fn dizzy_orbit_matches_the_chosen_preview() {
             let from = (2 * a.0 as i32 - 77, 2 * a.1 as i32 - 45);
             let to = (2 * b.0 as i32 - 77, 2 * b.1 as i32 - 45);
             assert!(from.0 * to.1 - from.1 * to.0 > 0, "{step}");
+        }
+    }
+}
+
+#[test]
+fn seated_gaze_frames_change_only_the_eye() {
+    let p = Pet::new();
+    // SAFETY: the renderer only creates memory device contexts here.
+    let renderer = unsafe { Renderer::new() }.unwrap();
+    let frames = &renderer.frames;
+    let (first, last) = p.clips["PERCH"];
+    for name in PERCH_GAZE_CLIPS {
+        let (start, end) = p.clips[name];
+        assert_eq!(end - start, last - first, "{name}");
+        for offset in 0..=last - first {
+            let (seat, look) = (&frames[first + offset], &frames[start + offset]);
+            let changed: Vec<_> = (0..seat.len()).filter(|&i| seat[i] != look[i]).collect();
+            assert!(!changed.is_empty(), "{name} {offset}");
+            for i in changed {
+                let (x, y) = (i % 80, i / 80);
+                assert!(
+                    (37..=50).contains(&x) && (30..=39).contains(&y),
+                    "{name} {offset} at {x}, {y}"
+                );
+            }
         }
     }
 }

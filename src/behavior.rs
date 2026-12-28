@@ -5,7 +5,7 @@ use crate::{
     gesture::{Gesture, Gestures},
     mood::{Event, IdleChoice, Mood},
     native,
-    render::{GAZE_CLIPS, flop_frame, twitch_gaze_frame},
+    render::{GAZE_CLIPS, PERCH_GAZE_CLIPS, flop_frame, twitch_gaze_frame},
 };
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -38,6 +38,16 @@ pub(crate) const HARD_FLOP_MS: i64 = 1800;
 /// One of the 16 steps of a lap of the dizzy orbit.
 const FLOP_STEP_MS: i64 = 50;
 
+/// How long a nudged walk along a ledge lasts.
+const NUDGE_WALK_MS: i64 = 2500;
+
+/// A push against his seat that has not pulled back yet, in sprite pixels.
+struct Nudge {
+    start: (f64, f64),
+    reach: f64,
+    at: i64,
+}
+
 #[derive(Default)]
 pub struct Behavior {
     awareness: Awareness,
@@ -59,6 +69,7 @@ pub struct Behavior {
     pat_pending: bool,
     idle_actions: Vec<&'static str>,
     previous_idle: &'static str,
+    nudge: Option<Nudge>,
     last_stroke: Option<i64>,
     stroke_start: f64,
     stroke_extreme: f64,
@@ -226,6 +237,8 @@ impl Pet {
         let (first, last) = self.clips[self.action];
         match self.action {
             "IDLE" => look + self.frame - first,
+            // The seated loop plays on; only the eye differs.
+            "PERCH" => self.clips[PERCH_GAZE_CLIPS[index]].0 + self.frame - first,
             // The blink ends on the first idle pose.
             "BLINK" if self.frame == last => look,
             "EAR_TWITCH" => twitch_gaze_frame(
@@ -363,6 +376,7 @@ impl Pet {
         self.cancel_climb();
         self.menu_open = true;
         self.reset_cursor_tracking();
+        self.reset_nudge();
         // He does not walk away from his own menu.
         if !self.locked && self.action == "WALK" && self.fetch.is_none() {
             self.play("IDLE", 0, 0);
@@ -992,11 +1006,75 @@ impl Pet {
         self.behavior.pat_pending = true;
     }
 
+    pub fn reset_nudge(&mut self) {
+        self.behavior.nudge = None;
+    }
+
+    /// Follows the pointer around his seat. A push of 6 pixels and a pull back of
+    /// 5, in any direction, gets him up. The position faces right, as in `stroke`.
+    fn nudge(&mut self, x: f64, y: f64) {
+        if self.menu_open
+            || self.pressed
+            || self.audit
+            || self.hidden
+            || self.flying
+            || self.locked
+            || self.fetch.is_some()
+            || self.climbing()
+            || !(14.0..=58.0).contains(&x)
+            || !(48.0..=68.0).contains(&y)
+        {
+            self.reset_nudge();
+            return;
+        }
+        let now = self.now;
+        let nudge = self
+            .behavior
+            .nudge
+            .take()
+            .filter(|nudge| now - nudge.at <= 450);
+        let mut nudge = nudge.unwrap_or(Nudge {
+            start: (x, y),
+            reach: 0.0,
+            at: now,
+        });
+        let distance = (x - nudge.start.0).hypot(y - nudge.start.1);
+        nudge.reach = nudge.reach.max(distance);
+        nudge.at = now;
+        if nudge.reach < 6.0 || nudge.reach - distance < 5.0 {
+            self.behavior.nudge = Some(nudge);
+            return;
+        }
+        // Which side of his middle the pointer is on, as seen on the screen.
+        let right = (x > 40.0) == (self.facing > 0);
+        self.get_up_from_nudge(if right { -1 } else { 1 });
+    }
+
+    fn get_up_from_nudge(&mut self, away: i32) {
+        if !self.perched() {
+            if matches!(self.action, "SIT" | "PEEK") {
+                self.play("STAND", 0, 0);
+            }
+            return;
+        }
+        // Without gravity a walk would take him off the window.
+        let seated = self.action == "PERCH" || PERCH_GAZE_CLIPS.contains(&self.action);
+        if !seated || !self.physics_enabled() {
+            return;
+        }
+        let dir = self.nudge_direction(away);
+        self.dir = dir;
+        self.play("WALK", NUDGE_WALK_MS, 0);
+        // Starting a walk turns him from a screen edge, not from this one.
+        (self.dir, self.facing) = (dir, dir);
+    }
+
     pub fn press(&mut self, x: i32, y: i32) {
         if self.menu_open {
             return;
         }
         self.reset_stroke();
+        self.reset_nudge();
         self.reset_cursor_tracking();
         self.stop_fetch();
         self.pressed = true;
@@ -1013,14 +1091,13 @@ impl Pet {
         if !self.pressed {
             let local_x = (f64::from(x) - self.x.round_ties_even()) * 80.0 / f64::from(self.w());
             let local_y = (f64::from(y) - self.y.round_ties_even()) * 68.0 / f64::from(self.h());
-            self.stroke(
-                if self.facing < 0 {
-                    80.0 - local_x
-                } else {
-                    local_x
-                },
-                local_y,
-            );
+            let x = if self.facing < 0 {
+                80.0 - local_x
+            } else {
+                local_x
+            };
+            self.stroke(x, local_y);
+            self.nudge(x, local_y);
             return;
         }
         let (dx, dy) = self.drag_offset(x, y);
@@ -1162,7 +1239,7 @@ impl Pet {
         pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 499 && pet.clips.len() == 45,
+            pet.durations.len() == 563 && pet.clips.len() == 49,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
@@ -2725,19 +2802,209 @@ mod reaction_tests {
         let near = pointer(&pet, -1.0, 0.0);
         let other = pointer(&pet, -1.2, 0.0);
         decided(&mut pet, "WALK", 60_000);
-        let facing = pet.facing;
-        step(&mut pet, near);
-        assert_eq!((pet.action, pet.facing), ("PERCH", facing));
-        pet.decision = pet.now;
-        let mut frames = std::collections::HashSet::new();
-        for i in 0..140 {
-            step(&mut pet, if i % 2 == 0 { other } else { near });
+        // The pointer is on his left of the screen, which mirroring swaps.
+        for (facing, clip) in [(1, "PERCH_GAZE_LEFT"), (-1, "PERCH_GAZE_RIGHT")] {
+            let mut pet = perched_pet();
+            (pet.facing, pet.dir) = (facing, facing);
+            decided(&mut pet, "WALK", 60_000);
+            step(&mut pet, near);
             assert_eq!((pet.action, pet.facing), ("PERCH", facing));
-            assert_eq!(pet.drawn_frame(), pet.frame);
-            frames.insert(pet.frame);
+            pet.decision = pet.now;
+            let (first, _) = pet.clips["PERCH"];
+            let look = pet.clips[clip].0;
+            let mut frames = std::collections::HashSet::new();
+            for i in 0..140 {
+                step(&mut pet, if i % 2 == 0 { other } else { near });
+                assert_eq!((pet.action, pet.facing), ("PERCH", facing));
+                assert_eq!(pet.drawn_frame(), look + pet.frame - first);
+                frames.insert(pet.frame);
+            }
+            assert!(frames.len() > 8);
+            assert!(pet.decision > pet.now);
         }
-        assert!(frames.len() > 1);
-        assert!(pet.decision > pet.now);
+    }
+
+    /// A point a number of widths right of and below the visor.
+    fn around_visor(pet: &Pet, dx: f64, dy: f64) -> POINT {
+        let mut point = from_visor(pet, dx);
+        point.y += (f64::from(pet.w()) * dy).round() as i32;
+        point
+    }
+
+    #[test]
+    fn on_a_ledge_his_eye_follows_the_pointer() {
+        let mut pet = perched_pet();
+        // No idle walk of his own while the pointer is away.
+        pet.decision = i64::MAX;
+        pet.facing = 1;
+        let (first, _) = pet.clips["PERCH"];
+        for (dx, dy, clip) in [
+            (0.0, -1.0, "PERCH_GAZE_UP"),
+            (0.0, 1.0, "PERCH_GAZE_DOWN"),
+            (-1.0, 0.0, "PERCH_GAZE_LEFT"),
+            (1.0, 0.0, "PERCH_GAZE_RIGHT"),
+        ] {
+            let point = around_visor(&pet, dx, dy);
+            step(&mut pet, point);
+            step(&mut pet, point);
+            let expected = pet.clips[clip].0 + pet.frame - first;
+            assert_eq!(pet.drawn_frame(), expected, "{clip}");
+        }
+
+        // Over the visor he looks ahead.
+        let over = around_visor(&pet, 0.1, 0.1);
+        step(&mut pet, over);
+        assert_eq!(pet.drawn_frame(), pet.frame);
+
+        // Moving away keeps the look a moment, then returns to the loop where it is.
+        let near = around_visor(&pet, 1.0, 0.0);
+        step(&mut pet, near);
+        let far = around_visor(&pet, 5.0, 0.0);
+        step(&mut pet, far);
+        assert_ne!(pet.drawn_frame(), pet.frame);
+        let mut offsets = std::collections::HashSet::new();
+        for _ in 0..30 {
+            step(&mut pet, far);
+            offsets.insert(pet.frame);
+        }
+        assert!(pet.watching_since().is_none() && offsets.len() > 1);
+        assert_eq!((pet.action, pet.drawn_frame()), ("PERCH", pet.frame));
+
+        type Block = fn(&mut Pet);
+        let blocks: [Block; 3] = [annoy, Pet::toggle_cursor_awareness, |p| p.locked = true];
+        for block in blocks {
+            let mut pet = perched_pet();
+            let near = around_visor(&pet, -1.0, 0.0);
+            step(&mut pet, near);
+            assert_ne!(pet.drawn_frame(), pet.frame);
+            block(&mut pet);
+            for _ in 0..5 {
+                step(&mut pet, near);
+                assert_eq!((pet.action, pet.drawn_frame()), ("PERCH", pet.frame));
+            }
+        }
+    }
+
+    /// Moves the pointer over points given in sprite pixels, as seen on screen.
+    fn brush(pet: &mut Pet, gap: i64, points: &[(f64, f64)]) {
+        for &(x, y) in points {
+            pet.now += gap;
+            let screen_x = pet.x + x * f64::from(pet.w()) / 80.0;
+            let screen_y = pet.y + y * f64::from(pet.h()) / 68.0;
+            pet.motion(screen_x.round() as i32, screen_y.round() as i32);
+        }
+    }
+
+    fn nudge(pet: &mut Pet, x: f64) {
+        // Toward his middle, which keeps the push on his seat.
+        let push = if x < 40.0 { x + 9.0 } else { x - 9.0 };
+        brush(pet, 50, &[(x, 56.0), (push, 56.0), (x, 56.0)]);
+    }
+
+    #[test]
+    fn a_nudge_needs_a_push_and_a_pull_back() {
+        for points in [
+            [(14.0, 58.0), (30.0, 58.0), (46.0, 58.0), (58.0, 58.0)],
+            [(40.0, 48.0), (40.0, 54.0), (40.0, 60.0), (40.0, 68.0)],
+            [(20.0, 48.0), (30.0, 54.0), (40.0, 60.0), (52.0, 68.0)],
+        ] {
+            let mut pet = perched_pet();
+            brush(&mut pet, 50, &points);
+            assert_eq!(pet.action, "PERCH");
+        }
+        for points in [
+            [(30.0, 56.0), (39.0, 56.0), (30.0, 56.0)],
+            [(30.0, 50.0), (30.0, 62.0), (30.0, 52.0)],
+        ] {
+            let mut pet = perched_pet();
+            brush(&mut pet, 50, &points);
+            assert_eq!(pet.action, "WALK");
+            let mut pet = perched_pet();
+            brush(&mut pet, 500, &points);
+            assert_eq!(pet.action, "PERCH");
+            // A press forgets a push.
+            brush(&mut pet, 50, &points[..2]);
+            pet.press(10, 10);
+            pet.lose_capture(10, 10);
+            brush(&mut pet, 50, &points[2..]);
+            assert_eq!(pet.action, "PERCH");
+        }
+        let mut pet = perched_pet();
+        brush(&mut pet, 50, &[(30.0, 27.0), (40.0, 27.0), (30.0, 27.0)]);
+        assert_eq!(pet.action, "PAT");
+    }
+
+    #[test]
+    fn a_nudge_walks_him_away_along_the_ledge() {
+        for facing in [1, -1] {
+            for (x, dir) in [(24.0, 1), (50.0, -1)] {
+                let mut pet = perched_pet();
+                pet.settings.roam = false;
+                (pet.facing, pet.dir) = (facing, facing);
+                nudge(&mut pet, x);
+                assert_eq!((pet.action, pet.dir, pet.facing), ("WALK", dir, dir));
+                // The pointer stays close, and he still walks the whole time.
+                let start = pet.now;
+                let near = pointer(&pet, 0.5, 0.0);
+                while pet.now + 100 < start + 2500 {
+                    step(&mut pet, near);
+                    assert_eq!(pet.action, "WALK");
+                }
+                step(&mut pet, near);
+                step(&mut pet, near);
+                assert_eq!(pet.action, "PERCH");
+                assert!(pet.perched() && pet.watching_since().is_some());
+                assert_ne!(pet.drawn_frame(), pet.frame);
+            }
+        }
+    }
+
+    #[test]
+    fn a_nudge_leaves_him_be_when_he_should_stay() {
+        type Block = fn(&mut Pet);
+        let blocks: [Block; 3] = [
+            |p| p.settings.gravity = false,
+            |p| p.locked = true,
+            |p| p.menu_open = true,
+        ];
+        for block in blocks {
+            let mut pet = perched_pet();
+            block(&mut pet);
+            nudge(&mut pet, 30.0);
+            assert_eq!(pet.action, "PERCH");
+            assert!(pet.perched());
+        }
+        for (action, held, expected) in [
+            ("SIT", false, "STAND"),
+            ("PEEK", false, "STAND"),
+            ("SIT", true, "SIT"),
+            ("BOX", false, "BOX"),
+            ("IDLE", false, "IDLE"),
+        ] {
+            let mut pet = standing();
+            pet.locked = held;
+            pet.play(action, 0, 0);
+            nudge(&mut pet, 30.0);
+            assert_eq!(pet.action, expected, "{action} {held}");
+        }
+        let mut pet = perched_pet();
+        pet.react("PERCH_GAZE_UP");
+        nudge(&mut pet, 30.0);
+        assert_eq!(pet.action, "WALK");
+        click(&mut pet);
+        assert_eq!(pet.action, "JUMP");
+    }
+
+    #[test]
+    fn a_seated_preview_ends_with_the_window() {
+        let mut pet = perched_pet();
+        pet.react("PERCH_GAZE_UP");
+        click(&mut pet);
+        assert_eq!(pet.action, "JUMP");
+        let mut pet = perched_pet();
+        pet.react("PERCH_GAZE_UP");
+        pet.detach(true);
+        assert_eq!(pet.action, "IDLE");
     }
 
     #[test]

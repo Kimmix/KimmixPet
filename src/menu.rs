@@ -1,5 +1,6 @@
 use super::*;
 use native::{cursor, wide};
+use render::{GAZE_CLIPS, PERCH_GAZE_CLIPS};
 const POSES: [(&str, &str); 20] = [
     ("IDLE", "Idle"),
     ("WALK", "Walk"),
@@ -312,6 +313,12 @@ impl Pet {
                         "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
                         action => action,
                     };
+                    // On a ledge he looks around without standing up.
+                    let gaze = GAZE_CLIPS.iter().position(|&clip| clip == action);
+                    let action = match gaze {
+                        Some(i) if self.perched() => PERCH_GAZE_CLIPS[i],
+                        _ => action,
+                    };
                     self.react(action);
                 }
             }
@@ -479,6 +486,30 @@ fn reaction_previews_play_once_without_follow_ups() {
     p.flying = true;
     unsafe { p.select(84, &[]) };
     assert_eq!(p.action, "IDLE");
+}
+
+#[test]
+fn gaze_previews_on_a_window_stay_seated() {
+    let mut p = Pet::new();
+    p.test = true;
+    for facing in [1, -1] {
+        for (i, tag) in GAZE_CLIPS.into_iter().enumerate() {
+            p.sit_for_test();
+            p.facing = facing;
+            let id = 78 + REACTIONS.iter().position(|r| r.0 == tag).unwrap();
+            unsafe { p.select(id, &[]) };
+            // Mirroring swaps the sides.
+            let shown = if facing < 0 && i < 2 { 1 - i } else { i };
+            let shown = PERCH_GAZE_CLIPS[shown];
+            assert_eq!((p.action, p.locked), (shown, false), "{tag}");
+            let (first, last) = p.clips[shown];
+            for _ in first..=last {
+                p.advance();
+            }
+            assert!(p.perched());
+            assert_eq!(p.action, "PERCH", "{tag}");
+        }
+    }
 }
 
 #[test]

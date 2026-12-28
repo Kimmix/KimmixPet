@@ -1,3 +1,4 @@
+use crate::render::PERCH_GAZE_CLIPS;
 use crate::*;
 use std::collections::VecDeque;
 use std::mem::size_of;
@@ -13,6 +14,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 mod climb;
+
+/// The wanted direction, or the other when it lacks the needed room and the other
+/// side has more.
+fn roomier(wanted: i32, ahead: f64, behind: f64, needed: f64) -> i32 {
+    if ahead < needed && behind > ahead {
+        -wanted
+    } else {
+        wanted
+    }
+}
+
+#[test]
+fn a_nudged_walk_avoids_a_close_edge() {
+    assert_eq!(roomier(1, 200.0, 10.0, 48.0), 1);
+    assert_eq!(roomier(1, 48.0, 300.0, 48.0), 1);
+    assert_eq!(roomier(1, 47.0, 300.0, 48.0), -1);
+    assert_eq!(roomier(-1, 10.0, 90.0, 48.0), 1);
+    assert_eq!(roomier(-1, 30.0, 10.0, 48.0), -1);
+}
 
 /// How long after a hard landing he will not jump to windows by himself.
 const HARD_LANDING_REST_MS: i64 = 30 * 60_000;
@@ -181,6 +201,13 @@ impl Pet {
         self.dirty = true;
     }
 
+    /// Seats him on a window that does not exist.
+    #[cfg(test)]
+    pub(crate) fn sit_for_test(&mut self) {
+        self.physics.perch = std::ptr::dangling_mut();
+        self.play("IDLE", 0, 0);
+    }
+
     pub fn clear_trail(&mut self) {
         self.physics.trail.clear();
     }
@@ -347,7 +374,7 @@ impl Pet {
             self.dpi = self.display_factor(self.x as i32, self.y as i32);
             self.place();
         }
-        if self.action == "PERCH" {
+        if self.action == "PERCH" || PERCH_GAZE_CLIPS.contains(&self.action) {
             self.play("IDLE", 0, 0);
         }
     }
@@ -639,11 +666,7 @@ impl Pet {
         };
         self.x = f64::from(seat.x);
         self.y = f64::from(seat.y);
-        let edge = if self.dir > 0 {
-            (rect.right - self.scaled(24)).min(self.bounds.right - self.w() / 2)
-        } else {
-            (rect.left + self.scaled(24)).max(self.bounds.left + self.w() / 2)
-        };
+        let edge = self.ledge_edge(rect, self.dir);
         if f64::from(self.dir) * (center - f64::from(edge)) < 0.0 {
             return;
         }
@@ -659,6 +682,26 @@ impl Pet {
         }
         self.play("EDGE", 0, 0);
         self.edge_jump = true;
+    }
+
+    /// How far his middle can walk along a ledge in a direction.
+    fn ledge_edge(&self, rect: RECT, dir: i32) -> i32 {
+        if dir > 0 {
+            (rect.right - self.scaled(24)).min(self.bounds.right - self.w() / 2)
+        } else {
+            (rect.left + self.scaled(24)).max(self.bounds.left + self.w() / 2)
+        }
+    }
+
+    /// Away from the pointer, unless the ledge ends too close on that side.
+    pub(crate) fn nudge_direction(&self, away: i32) -> i32 {
+        let Some(rect) = self.perch_frame(self.physics.perch) else {
+            return away;
+        };
+        let center = self.x + f64::from(self.w() / 2);
+        let room = |dir| f64::from(dir) * (f64::from(self.ledge_edge(rect, dir)) - center);
+        // A little more than the length of the walk, so that it ends on the window.
+        roomier(away, room(away), room(-away), f64::from(self.scaled(84)))
     }
 
     pub fn hop(&mut self) {
@@ -1057,6 +1100,7 @@ impl Pet {
         self.limit_drop_target(upper.hwnd);
         self.finish_test_flight()?;
         require(self.physics.perch == upper.hwnd, "window landing")?;
+        self.check_nudge(&upper, left, top)?;
         self.dir = 1;
         self.play("WALK", 0, 0);
         for _ in 0..500 {
@@ -1141,6 +1185,42 @@ impl Pet {
         self.follow_window();
         self.finish_test_flight()?;
         require(self.y == self.floor_y(), "last platform closed")
+    }
+
+    /// Nudges him along a real window from both sides and beside its end.
+    fn check_nudge(&mut self, ledge: &PhysicsProbe, left: i32, top: i32) -> Result<(), String> {
+        ledge.move_to(left, top, 660, 140);
+        for (fraction, x, dir) in [(0.5, 30.0, 1), (0.5, 50.0, -1), (0.95, 30.0, -1)] {
+            self.play("IDLE", 0, 0);
+            self.physics.perch_fraction = fraction;
+            self.follow_window();
+            require(self.action == "PERCH", "seated before a nudge")?;
+            let push = if x < 40.0 { x + 9.0 } else { x - 9.0 };
+            for x in [x, push, x] {
+                self.motion(
+                    (self.x + x * f64::from(self.w()) / 80.0).round() as i32,
+                    (self.y + 56.0 * f64::from(self.h()) / 68.0).round() as i32,
+                );
+            }
+            let start = self.x;
+            require(
+                (self.action, self.dir, self.facing) == ("WALK", dir, dir),
+                "nudge direction",
+            )?;
+            for _ in 0..156 {
+                self.walk_ledge(16);
+            }
+            require(
+                self.action == "WALK"
+                    && self.perched()
+                    && f64::from(dir) * (self.x - start) > f64::from(self.scaled(70)),
+                "nudged walk along the window",
+            )?;
+        }
+        self.play("IDLE", 0, 0);
+        ledge.move_to(left, top, 410, 140);
+        self.follow_window();
+        require(self.perched(), "seated after the nudges")
     }
 
     fn wait_perched(&mut self, ms: i64) {

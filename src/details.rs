@@ -17,7 +17,7 @@ pub fn is_detail(action: &str) -> bool {
     matches!(action, "BLINK" | "EAR_TWITCH" | "GLITCH")
 }
 
-/// One-shots on the standing pose, which give way to anything else.
+/// One-shots on the standing or seated pose, which give way to anything else.
 pub fn is_standing_one_shot(action: &str) -> bool {
     is_detail(action)
         || matches!(
@@ -26,6 +26,10 @@ pub fn is_standing_one_shot(action: &str) -> bool {
                 | "GAZE_RIGHT"
                 | "GAZE_UP"
                 | "GAZE_DOWN"
+                | "PERCH_GAZE_LEFT"
+                | "PERCH_GAZE_RIGHT"
+                | "PERCH_GAZE_UP"
+                | "PERCH_GAZE_DOWN"
                 | "DUCK"
                 | "DIZZY"
                 | "WAG"
@@ -224,6 +228,10 @@ mod tests {
             ("GAZE_RIGHT", &[100; 10]),
             ("GAZE_UP", &[100; 10]),
             ("GAZE_DOWN", &[100; 10]),
+            ("PERCH_GAZE_LEFT", &[130; 16]),
+            ("PERCH_GAZE_RIGHT", &[130; 16]),
+            ("PERCH_GAZE_UP", &[130; 16]),
+            ("PERCH_GAZE_DOWN", &[130; 16]),
             ("DUCK", &[60, 60, 120, 100, 80, 80]),
             ("DIZZY", &[100; 10]),
             ("WAG", &[90; 8]),

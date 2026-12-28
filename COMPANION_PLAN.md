@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -79,7 +79,7 @@ In v0.7.0 the visor moved but the idle loop kept bobbing him and closing his eye
 - Interrupted at once: walks, box, short naps (he stands up first), sneeze, reboot, random curious ears, the walk up to a window climb and the pause before a ledge hop. Only when he started them himself. Previews, held poses, Fetch, signals, music, typing, rest, pats and anything in the air or on a wall play on.
 - Pointer movement is measured on the screen, so his own walking and turning do not count.
 - Ear twitches keep the gaze by combining the two existing clips in memory. No artwork changed.
-- On a window he stops walking and holds decisions. Looking needs the `PERCH_GAZE` clips below.
+- On a window he stops walking and holds decisions. Looking from a window came in v0.8.0.
 - Annoyed, he turns away and keeps his normal loop. A held Idle pose also keeps its loop.
 - Timings and the movement threshold still need playtesting with a real pointer. The ledge behavior is only tested with a simulated perch.
 
@@ -99,13 +99,38 @@ He stays down 1,800 ms after a hard landing (was 1,600) and 2,100 ms after a dou
 
 The round surprised eye is now his normal slanted eye opened wide, chosen by the user from a set of mockups. It replaces 68 frames in PICKUP, FALL, STARTLE, EDGE, AGENT_THINK and CURIOUS, plus one each in DUCK, DIZZY, LAPTOP_DOZE and EMBARRASSED. It is placed relative to the mouth, like the normal eye. EDGE looks two pixels forward and one down, CURIOUS one forward and one up. The other 431 frames, all tags and all timings are unchanged.
 
+### Looking from a window · v0.8.0
+
+Seated on a window, Kimmix now follows a close pointer with his eye. It uses the same distances, 15-second interest and one-second linger as standing.
+
+| Tag | Aseprite | JSON | Frame durations | Playback |
+|---|---:|---:|---|---|
+| `PERCH_GAZE_LEFT` | 500–515 | 499–514 | 16 × 130 | Match the current PERCH frame |
+| `PERCH_GAZE_RIGHT` | 516–531 | 515–530 | 16 × 130 | Match the current PERCH frame |
+| `PERCH_GAZE_UP` | 532–547 | 531–546 | 16 × 130 | Match the current PERCH frame |
+| `PERCH_GAZE_DOWN` | 548–563 | 547–562 | 16 × 130 | Match the current PERCH frame |
+
+- Only the eye moves, by the same offsets as the standing gaze. The original 499 frames, timings and tags are unchanged. The master now has 563 frames in 49 tags.
+- The seated loop keeps playing while he looks, so his tail, legs and blinks carry on. Standing, he still holds the first idle pose.
+- He never turns around on a window, so he can look back at a pointer behind him for as long as it holds his interest.
+- On a window, the gaze previews under **Animations → Reactions** play the seated clips.
+
+### Nudging him up · v0.8.0
+
+Rubbing the pointer back and forth over his lower body while he sits gets him up. No click is needed and no artwork was added.
+
+- **Gesture.** Inside sprite pixels 14–58 across and 48–68 down, the pointer moves at least 6 pixels away and comes back at least 5, in any direction, without pausing for more than 450 ms. Passing straight across does nothing. Head pats use a separate area.
+- **On a window** he walks along the ledge for 2.5 seconds, away from the pointer, then sits again. When the window ends too close on that side he goes the way with more room. It works with Roam off. With gravity off he stays seated, because he cannot walk on a window then.
+- **On the desktop** he stands up from a nap.
+- Held poses stay put. There is no standing-on-a-window clip, so getting up there uses the existing walk.
+- The area and distances need playtesting with a real pointer.
+
 ### Optional sprites for a later version
 
 The new standing clips do not fit the seated window pose, so these reactions are skipped on a window. Each needs matching seated art on the PERCH anchor. Suggested names, in priority order.
 
 | Tag | Frames | Notes |
 |---|---:|---|
-| `PERCH_GAZE_LEFT`, `_RIGHT`, `_UP`, `_DOWN` | 4 × 16 | Match all 16 PERCH frames, changing the visor only |
 | `PERCH_WAG` | 8 | Tail wag after a pat |
 | `PERCH_BLINK`, `PERCH_EAR_TWITCH` | 4 + 4 | Seated versions of the v0.6.0 details |
 | `PERCH_EMBARRASSED` | 8 | After a hard landing on a window |

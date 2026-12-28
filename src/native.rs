@@ -233,6 +233,7 @@ impl Pet {
             self.cancel_climb();
             self.details = Default::default();
             self.reset_stroke();
+            self.reset_nudge();
             self.keyboard(false);
             self.update_audio();
             ShowWindow(self.hwnd, SW_HIDE);
