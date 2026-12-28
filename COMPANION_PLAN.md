@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -94,6 +94,10 @@ SIT_D froze on its last frame after 0.3 seconds of stars. It now repeats an 800 
 The app builds the sixteen frames in memory from SIT_D pixels. Two stars circle his head on an oval, the swirl eye turns a quarter every 100 ms, and he nods between the bodies of SIT_D frames 4 and 5 (counted from 0). The impact dust is left out. No artwork changed.
 
 He stays down 1,800 ms after a hard landing (was 1,600) and 2,100 ms after a double-click (was 2,200), so STAND_D continues the orbit. Change either only in steps of 800 ms.
+
+### Wide surprised eye · v0.7.2
+
+The round surprised eye is now his normal slanted eye opened wide, chosen by the user from a set of mockups. It replaces 68 frames in PICKUP, FALL, STARTLE, EDGE, AGENT_THINK and CURIOUS, plus one each in DUCK, DIZZY, LAPTOP_DOZE and EMBARRASSED. It is placed relative to the mouth, like the normal eye. EDGE looks two pixels forward and one down, CURIOUS one forward and one up. The other 431 frames, all tags and all timings are unchanged.
 
 ### Optional sprites for a later version
 
