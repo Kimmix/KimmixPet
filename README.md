@@ -9,7 +9,7 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 ## Controls
 
 - Click to jump at once, double-click to flop, drag and release to drop or throw. Rub back and forth over Kimmix's head to pat him, standing or sitting on a window. While he sits, nudge his bottom the same way and he gets up. On a window he walks a little way along it, away from the pointer. That needs gravity on.
-- Right-click the sprite or tray icon for the menu. Left-click the tray icon to bring Kimmix to the pointer's monitor.
+- Right-click the sprite or tray icon for the menu, which is dark unless the Windows app mode is light. Left-click the tray icon to bring Kimmix to the pointer's monitor.
 - **Play fetch** launches a ball. **Sit on a window** puts him on the window you choose.
 - **Quiet mode** keeps him calm for 30 minutes, an hour or until you turn it off. He stays where he is and does not react to the pointer, music, typing or other programs. He may still fall asleep. You can still click, pat, drag and throw him. Only **Until I turn it off** lasts through a restart.
 - Hold **Shift** while you right-click to add **Animations**, a preview of every clip. Some of them hold their pose. **Stop holding** at the top of the menu releases it.

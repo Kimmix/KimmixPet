@@ -196,6 +196,7 @@ His behaviors are meant to be discovered, so the menu no longer lists them. It k
 - **Animations** appears only when Shift is held as the menu opens, so the clips are not given away.
 - **Stop holding** replaces Automatic and appears only while a pose is held.
 - **Quiet mode** lasts 30 minutes, an hour or until turned off. He starts nothing himself except falling asleep, and ignores the pointer, music, typing and signals. Clicks, pats, nudges, throws and window physics still work. Only the open-ended choice is saved.
+- **Menu color** (v0.10.1) is dark unless the Windows app mode is light, checked each time the menu opens. It uses undocumented uxtheme calls and stays light if they are missing.
 
 ## Integration record · 28 December 2026
 

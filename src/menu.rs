@@ -165,6 +165,7 @@ unsafe fn separator(menu: HMENU) {
 /// Both pointers must be valid and not borrowed elsewhere. The menu's message loop
 /// animates through them, so only short borrows are taken here.
 pub unsafe fn open(pet: *mut Pet, renderer: *mut render::Renderer, start: Instant) {
+    native::match_menu_theme();
     let ((root, windows), hwnd) = {
         let pet = &mut *pet;
         pet.menu_opened();

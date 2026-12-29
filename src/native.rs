@@ -1,12 +1,19 @@
 use super::*;
 use std::cell::Cell;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::{
     Win32::{
         Foundation::*,
         Graphics::Dwm::DwmGetWindowAttribute,
-        System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+        System::{
+            LibraryLoader::{
+                GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+            },
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+            Threading::CreateMutexW,
+        },
         UI::{
             HiDpi::*,
             Input::{KeyboardAndMouse::*, *},
@@ -90,6 +97,99 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         _ => DefWindowProcW(h, m, w, l),
     }
 }
+/// The calls of uxtheme.dll that decide whether menus are light or dark.
+struct MenuTheme {
+    allow_dark: unsafe extern "system" fn(i32) -> i32,
+    refresh_policy: unsafe extern "system" fn(),
+    flush: unsafe extern "system" fn(),
+}
+
+// These are undocumented and only exported by ordinal. If any is missing, nothing
+// is called and the menu stays light.
+fn menu_theme() -> Option<&'static MenuTheme> {
+    static THEME: OnceLock<Option<MenuTheme>> = OnceLock::new();
+    let load = || {
+        // SAFETY: a system library loaded by name from System32, never freed, and
+        // each address is used with the signature Windows gives that ordinal.
+        unsafe {
+            let library =
+                LoadLibraryExW(w!("uxtheme.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if library.is_null() {
+                return None;
+            }
+            // An ordinal is passed in place of the name's address.
+            let find = |ordinal: usize| GetProcAddress(library, ordinal as *const u8);
+            // Before build 18362, 135 is AllowDarkModeForApp(bool), which takes
+            // either of our modes as yes.
+            let (allow_dark, refresh_policy, flush) = (find(135)?, find(104)?, find(136)?);
+            type Entry = unsafe extern "system" fn() -> isize;
+            Some(MenuTheme {
+                allow_dark: std::mem::transmute::<Entry, unsafe extern "system" fn(i32) -> i32>(
+                    allow_dark,
+                ),
+                refresh_policy: std::mem::transmute::<Entry, unsafe extern "system" fn()>(
+                    refresh_policy,
+                ),
+                flush: std::mem::transmute::<Entry, unsafe extern "system" fn()>(flush),
+            })
+        }
+    };
+    THEME.get_or_init(load).as_ref()
+}
+
+/// SetPreferredAppMode's value for the "apps use light theme" setting. Dark unless
+/// Windows clearly says light.
+fn menu_mode(apps_use_light: Option<u32>) -> i32 {
+    match apps_use_light {
+        Some(1..) => 3, // ForceLight
+        _ => 2,         // ForceDark
+    }
+}
+
+/// None when the value is missing, unreadable or not a DWORD.
+fn apps_use_light() -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the buffer holds the DWORD that the type flag asks for, and the key
+    // is only read.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut value).cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(value)
+}
+
+/// Makes the next menu dark, or light if the Windows app mode is light now.
+pub fn match_menu_theme() {
+    if let Some(theme) = menu_theme() {
+        // SAFETY: resolved above, and they only change how this process draws menus.
+        unsafe {
+            (theme.allow_dark)(menu_mode(apps_use_light()));
+            (theme.refresh_policy)();
+            (theme.flush)();
+        }
+    }
+}
+
+#[test]
+fn menus_are_dark_unless_windows_says_light() {
+    assert_eq!([Some(1), Some(0), None].map(menu_mode), [3, 2, 2]);
+}
+
+#[test]
+fn menu_theme_calls_resolve_and_repeat() {
+    assert!(menu_theme().is_some());
+    match_menu_theme();
+    match_menu_theme();
+}
+
 pub unsafe fn tray(h: HWND, op: u32, tip: &str) {
     let mut n = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as _,
