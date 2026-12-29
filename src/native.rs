@@ -239,7 +239,7 @@ impl Pet {
             ShowWindow(self.hwnd, SW_HIDE);
         } else {
             self.place();
-            self.keyboard(self.settings.typing);
+            self.keyboard(self.wants_keys());
             self.last_tick = self.now;
             self.next = self.now + 100;
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -247,6 +247,10 @@ impl Pet {
     }
     /// Advances everything by one timer tick.
     fn step(&mut self) {
+        // Signals of a quiet time are dropped even while he is hidden.
+        if self.quiet() {
+            self.read_signals();
+        }
         if self.hidden {
             return;
         }
@@ -255,6 +259,11 @@ impl Pet {
         }
         self.update_audio();
         self.tick();
+        // Quiet mode can end with no menu open.
+        if !self.audit && !self.test {
+            // SAFETY: registers or removes this window for raw keyboard input.
+            unsafe { self.keyboard(self.wants_keys()) }
+        }
     }
     unsafe fn present(&self, renderer: &mut render::Renderer) {
         // A failed draw is retried on the next timer, because display changes
@@ -287,7 +296,7 @@ impl Pet {
             self.audit_tick()?;
         } else {
             tray(h, NIM_ADD, TIP);
-            self.keyboard(self.settings.typing);
+            self.keyboard(self.wants_keys());
             self.screen(true);
         }
         loop {
@@ -376,7 +385,7 @@ impl Pet {
                             if self.quit || CLOSING.load(Ordering::Relaxed) {
                                 return Ok(());
                             }
-                            self.keyboard(self.settings.typing && !self.hidden);
+                            self.keyboard(self.wants_keys());
                             self.screen(true);
                             renderer.invalidate();
                         }

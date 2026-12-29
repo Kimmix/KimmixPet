@@ -260,7 +260,7 @@ impl Pet {
     }
 
     fn apply_update(&mut self, update: Update, sender: Sender) {
-        if !self.settings.signals {
+        if !self.settings.signals || self.quiet() {
             return;
         }
         match update {

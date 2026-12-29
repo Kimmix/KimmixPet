@@ -27,9 +27,9 @@ impl Pet {
 
     pub fn fetch_blocker(&self) -> Option<&'static str> {
         if self.locked {
-            Some("Fetch requires Automatic")
+            Some("stop holding first")
         } else if !self.settings.roam || !self.physics_enabled() {
-            Some("Enable Roam and gravity for Fetch")
+            Some("turn gravity on")
         } else if self.hidden
             || self.pressed
             || self.flying
@@ -38,16 +38,16 @@ impl Pet {
             || self.climbing()
             || (self.floor_y() - self.y).abs() > 0.1
         {
-            Some("Fetch requires standing on the floor")
+            Some("needs the floor")
         } else if self.bounds.right - self.bounds.left < 2 * self.w()
             || self.bounds.bottom - self.bounds.top < self.h()
         {
-            Some("More desktop space needed for Fetch")
+            Some("needs more desktop space")
         } else if self.signal_pending()
             || !(matches!(self.action, "IDLE" | "WALK")
                 || crate::details::is_standing_one_shot(self.action))
         {
-            Some("Fetch available when idle")
+            Some("when he is idle")
         } else {
             None
         }

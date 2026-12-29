@@ -1,64 +1,128 @@
 use super::*;
 use native::{cursor, wide};
-const POSES: [(&str, &str); 20] = [
-    ("IDLE", "Idle"),
-    ("WALK", "Walk"),
-    ("SIT", "Sleepy cat"),
-    ("STAND", "Stretch"),
-    ("JUMP", "Glitch jump"),
-    ("LURK", "Cranberry blanket"),
-    ("BOX", "Peekaboo box"),
-    ("LAPTOP", "Laptop"),
-    ("SIT_D", "Dramatic flop"),
-    ("STAND_D", "Spring up"),
-    ("PAT", "Happy head pats"),
-    ("PICKUP", "Surprised pickup"),
-    ("CURIOUS", "Curious ears"),
-    ("SNEEZE", "Sneeze"),
-    ("REBOOT", "Visor reboot"),
-    ("FALL", "Free fall"),
-    ("PANIC", "Panic fall"),
-    ("DOZE", "Sleepy fall"),
-    ("STARTLE", "Startled wake-up"),
-    ("EDGE", "Edge hesitation"),
-];
-const DETAILS: [(&str, &str); 4] = [
-    ("BLINK", "Blink"),
-    ("EAR_TWITCH", "Ear twitch"),
-    ("CLIMB", "Climb"),
-    ("PULL_UP", "Pull up"),
-];
-const REACTIONS: [(&str, &str); 17] = [
-    ("GAZE_LEFT", "Gaze left"),
-    ("GAZE_RIGHT", "Gaze right"),
-    ("GAZE_UP", "Gaze up"),
-    ("GAZE_DOWN", "Gaze down"),
-    ("DUCK", "Cursor duck"),
-    ("DIZZY", "Dizzy"),
-    ("WAG", "Tail wag"),
-    ("PEEK", "Sleepy peek"),
-    ("LAPTOP_DOZE", "Laptop doze"),
-    ("EMBARRASSED", "Embarrassed"),
-    ("GLITCH", "Visor glitch"),
-    ("PERCH_COYOTE", "Window gone"),
-    ("PERCH_LEAN_BACK", "Lean back"),
-    ("PERCH_LEAN_FORWARD", "Lean forward"),
-    ("PERCH_WOBBLE", "Wobble"),
-    ("PERCH_SLIP_BACK", "Slip back"),
-    ("PERCH_SLIP_FORWARD", "Slip forward"),
+use quiet::Length;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+type Entries = &'static [(&'static str, &'static str)];
+/// Every previewable clip, in groups. A clip's id is `ANIMATION` plus its place.
+const ANIMATIONS: [(&str, Entries); 7] = [
+    (
+        "Resting",
+        &[
+            ("IDLE", "Idle"),
+            ("SIT", "Sleepy cat"),
+            ("LURK", "Cranberry blanket"),
+            ("BOX", "Peekaboo box"),
+            ("LAPTOP", "Laptop"),
+            ("LAPTOP_DOZE", "Laptop doze"),
+            ("PEEK", "Sleepy peek"),
+        ],
+    ),
+    (
+        "Moves",
+        &[
+            ("WALK", "Walk"),
+            ("STAND", "Stretch"),
+            ("JUMP", "Glitch jump"),
+            ("SIT_D", "Dramatic flop"),
+            ("STAND_D", "Spring up"),
+            ("CLIMB", "Climb"),
+            ("PULL_UP", "Pull up"),
+        ],
+    ),
+    (
+        "Reactions",
+        &[
+            ("BLINK", "Blink"),
+            ("EAR_TWITCH", "Ear twitch"),
+            ("PAT", "Happy head pats"),
+            ("PICKUP", "Surprised pickup"),
+            ("CURIOUS", "Curious ears"),
+            ("SNEEZE", "Sneeze"),
+            ("REBOOT", "Visor reboot"),
+            ("STARTLE", "Startled wake-up"),
+            ("EDGE", "Edge hesitation"),
+            ("GAZE_LEFT", "Gaze left"),
+            ("GAZE_RIGHT", "Gaze right"),
+            ("GAZE_UP", "Gaze up"),
+            ("GAZE_DOWN", "Gaze down"),
+            ("DUCK", "Cursor duck"),
+            ("DIZZY", "Dizzy"),
+            ("WAG", "Tail wag"),
+            ("EMBARRASSED", "Embarrassed"),
+            ("GLITCH", "Visor glitch"),
+        ],
+    ),
+    (
+        "Falling",
+        &[
+            ("FALL", "Free fall"),
+            ("PANIC", "Panic fall"),
+            ("DOZE", "Sleepy fall"),
+        ],
+    ),
+    (
+        "Sitting on a window",
+        &[
+            ("PERCH_COYOTE", "Window gone"),
+            ("PERCH_LEAN_BACK", "Lean back"),
+            ("PERCH_LEAN_FORWARD", "Lean forward"),
+            ("PERCH_WOBBLE", "Wobble"),
+            ("PERCH_SLIP_BACK", "Slip back"),
+            ("PERCH_SLIP_FORWARD", "Slip forward"),
+        ],
+    ),
+    ("Music", &MUSIC),
+    (
+        "Coding agents",
+        &[
+            ("AGENT_THINK", "Agent thinking"),
+            ("AGENT_TYPE", "Agent typing"),
+            ("AGENT_BUILD", "Agent building"),
+            ("AGENT_SUB1", "One subagent"),
+            ("AGENT_SUBS", "Multiple subagents"),
+        ],
+    ),
 ];
 const MUSIC: [(&str, &str); 3] = [
     ("MUSIC_DJ", "DJ scratch"),
     ("MUSIC_CHILL", "Headphone nod"),
     ("MUSIC_DANCE", "Equalizer dance"),
 ];
-const AGENT_POSES: [(&str, &str); 5] = [
-    ("AGENT_THINK", "Agent thinking"),
-    ("AGENT_TYPE", "Agent typing"),
-    ("AGENT_BUILD", "Agent building"),
-    ("AGENT_SUB1", "One subagent"),
-    ("AGENT_SUBS", "Multiple subagents"),
-];
+fn animations() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ANIMATIONS.iter().flat_map(|group| group.1).copied()
+}
+
+mod id {
+    pub const RELEASE: usize = 1;
+    pub const LEAVE_PERCH: usize = 2;
+    pub const FETCH: usize = 10;
+    pub const STOP_FETCH: usize = 11;
+    pub const QUIET_HALF_HOUR: usize = 20;
+    pub const QUIET_HOUR: usize = 21;
+    pub const QUIET_OPEN: usize = 22;
+    pub const QUIET_OFF: usize = 23;
+    pub const MUSIC_OFF: usize = 30;
+    /// The first of `MUSIC`.
+    pub const MUSIC: usize = 31;
+    /// The first of `SIZES`.
+    pub const SIZE: usize = 40;
+    pub const GRAVITY_OFF: usize = 50;
+    /// The first of `LEVELS`.
+    pub const GRAVITY: usize = 51;
+    pub const TYPING: usize = 60;
+    pub const TOP: usize = 61;
+    pub const FULLSCREEN: usize = 62;
+    pub const STARTUP: usize = 63;
+    pub const RESTART: usize = 64;
+    /// The first of `connect::AGENTS`.
+    pub const AGENT: usize = 65;
+    pub const HOME: usize = 70;
+    pub const QUIT: usize = 71;
+    /// The first of the animations.
+    pub const ANIMATION: usize = 100;
+    /// The first of the windows to sit on.
+    pub const WINDOW: usize = 200;
+}
 pub(crate) const SIZES: [f64; 9] = [1., 1.25, 1.5, 1.75, 2., 3., 4., 5., 6.];
 const LEVELS: [&str; 4] = ["Moon", "Light", "Normal", "Heavy"];
 unsafe fn sub(root: HMENU, label: &str) -> HMENU {
@@ -66,7 +130,8 @@ unsafe fn sub(root: HMENU, label: &str) -> HMENU {
     AppendMenuW(root, MF_POPUP, menu as _, wide(label).as_ptr());
     menu
 }
-unsafe fn item(menu: HMENU, id: usize, label: &str, on: bool) {
+/// An entry whose label may mark its keyboard letter with `&`.
+unsafe fn entry(menu: HMENU, id: usize, label: &str, on: bool) {
     AppendMenuW(
         menu,
         if on {
@@ -77,8 +142,22 @@ unsafe fn item(menu: HMENU, id: usize, label: &str, on: bool) {
             MF_STRING
         },
         id,
-        wide(&label.replace('&', "&&")).as_ptr(),
+        wide(label).as_ptr(),
     );
+}
+/// An entry showing its label as written.
+unsafe fn item(menu: HMENU, id: usize, label: &str, on: bool) {
+    entry(menu, id, &label.replace('&', "&&"), on)
+}
+/// One of a set where a single choice applies.
+unsafe fn radio(menu: HMENU, id: usize, label: &str, on: bool) {
+    item(menu, id, label, false);
+    if on {
+        CheckMenuRadioItem(menu, id as _, id as _, id as _, MF_BYCOMMAND);
+    }
+}
+unsafe fn separator(menu: HMENU) {
+    AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
 }
 /// Shows the menu and runs the chosen command. He keeps animating while it is open.
 ///
@@ -89,7 +168,9 @@ pub unsafe fn open(pet: *mut Pet, renderer: *mut render::Renderer, start: Instan
     let ((root, windows), hwnd) = {
         let pet = &mut *pet;
         pet.menu_opened();
-        (pet.build_menu(), pet.hwnd)
+        // Only Shift is read, and only now, to offer the animation previews.
+        let shift = GetAsyncKeyState(i32::from(VK_SHIFT)) < 0;
+        (pet.build_menu(shift), pet.hwnd)
     };
     let pt = cursor();
     let previous = GetForegroundWindow();
@@ -146,102 +227,110 @@ impl Pet {
             self.place()
         }
     }
-    unsafe fn build_menu(&self) -> (HMENU, Vec<(HWND, String)>) {
+    /// What the held pose is called, which he may have left for a moment.
+    fn held_label(&self) -> &'static str {
+        let passing = self.flying
+            || matches!(
+                self.action,
+                "PAT" | "PERCH_PAT" | "PICKUP" | "PERCH_COYOTE" | "EDGE"
+            );
+        let shown = if passing {
+            self.return_pose
+        } else {
+            self.action
+        };
+        let shown = if shown == "PERCH" { "IDLE" } else { shown };
+        animations()
+            .find(|clip| clip.0 == shown)
+            .map_or("pose", |clip| clip.1)
+    }
+    unsafe fn build_menu(&self, shift: bool) -> (HMENU, Vec<(HWND, String)>) {
         let s = &self.settings;
         let root = CreatePopupMenu();
-        item(root, 1, "Automatic", !self.locked);
-        let play = sub(root, "Play");
-        if self.fetch.is_some() {
-            item(play, 71, "Stop Play", false);
-        } else if let Some(reason) = self.fetch_blocker() {
-            item(play, 0, reason, false);
-        } else {
-            item(play, 70, "Fetch", false);
+        if self.locked {
+            let label = format!("&Stop holding: {}", self.held_label());
+            entry(root, id::RELEASE, &label, false);
         }
-        let perch = sub(root, "Perch on window");
+        if self.fetch.is_some() {
+            entry(root, id::STOP_FETCH, "Stop &fetch", false);
+        } else if let Some(reason) = self.fetch_blocker() {
+            entry(root, 0, &format!("Play &fetch ({reason})"), false);
+        } else {
+            entry(root, id::FETCH, "Play &fetch", false);
+        }
+        let perch = sub(root, "Sit on a &window");
         if self.perched() {
-            item(perch, 2, "Return to desktop", false)
+            item(perch, id::LEAVE_PERCH, "Return to desktop", false)
         }
         let windows = self.windows();
         if windows.is_empty() {
             item(perch, 0, "Move a window down to make room", false)
         }
         for (i, (h, title)) in windows.iter().enumerate() {
-            item(perch, 200 + i, title, *h == self.physics.perch)
+            item(perch, id::WINDOW + i, title, *h == self.physics.perch)
         }
-        let physics = sub(root, "Physics");
-        for (i, (name, on)) in [
-            ("Enable gravity", s.gravity),
-            ("Land on windows", s.platforms),
-            ("Jump between windows", s.window_jumps),
-            ("Allow throwing", s.throwing),
-            ("Bounce on impact", s.bounce),
-            ("Hard landing reactions", s.hard_landing),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            item(physics, 10 + i, name, on)
+        self.build_quiet(root);
+        separator(root);
+        let music = sub(root, "&Music");
+        radio(music, id::MUSIC_OFF, "Off", s.music == "Off");
+        for (i, &(tag, label)) in MUSIC.iter().enumerate() {
+            let tempo = (tag == "MUSIC_DJ")
+                .then(|| self.audio.bpm())
+                .flatten()
+                .map(|n| format!(" ({n} BPM)"))
+                .unwrap_or_default();
+            let label = format!("{label}{tempo}");
+            radio(music, id::MUSIC + i, &label, s.music == tag);
         }
-        item(physics, 72, "Climb window sides", s.window_climbing);
-        item(physics, 16, "Balance on moving windows", s.balance);
-        let strength = sub(physics, "Gravity strength");
-        for (i, l) in LEVELS.iter().enumerate() {
-            item(strength, 20 + i, l, s.gravity_level == *l)
-        }
-        let poses = sub(root, "Animations");
-        let music = sub(root, "When music plays");
-        item(music, 30, "Off", s.music == "Off");
-        for (i, &(k, l)) in POSES.iter().chain(&MUSIC).chain(&AGENT_POSES).enumerate() {
-            item(poses, 100 + i, l, self.locked && self.action == k)
-        }
-        for (i, &(_, label)) in DETAILS.iter().enumerate() {
-            item(poses, 74 + i, label, false);
-        }
-        let reactions = sub(poses, "Reactions");
-        for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
-            // Those are only drawn sitting on a window.
-            let id = if tag.starts_with("PERCH_") && !self.perched() {
-                0
-            } else {
-                78 + i
-            };
-            item(reactions, id, label, false);
-        }
-        item(root, 73, "Idle details", s.idle_details);
-        for (i, &(k, l)) in MUSIC.iter().enumerate() {
-            item(music, 31 + i, l, s.music == k)
-        }
-        AppendMenuW(music, MF_SEPARATOR, 0, null_mut());
-        let tempo = self
-            .audio
-            .bpm()
-            .map(|n| format!(" ({n} BPM)"))
-            .unwrap_or_default();
-        item(music, 38, &format!("Sync DJ to beat{tempo}"), s.beat_sync);
-        item(music, 39, "Show output level on DJ deck", s.dj_meter);
-        let size = sub(root, "Size");
+        let size = sub(root, "Si&ze");
         for (i, &v) in SIZES.iter().enumerate() {
-            item(size, 40 + i, &format!("{v}×"), s.size == v)
+            radio(size, id::SIZE + i, &format!("{v}×"), s.size == v)
         }
-        for (i, (name, on)) in [
-            ("Roam", s.roam),
-            ("Laptop while typing", s.typing),
-            ("Rest after 1 minute", s.sleep),
-            ("Hide during fullscreen", s.hide_fullscreen),
-            ("Always on top", s.top),
-            ("React to signals", s.signals),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            item(root, 50 + i, name, on)
+        let gravity = sub(root, "&Gravity");
+        radio(gravity, id::GRAVITY_OFF, "Off", !s.gravity);
+        for (i, level) in LEVELS.iter().enumerate() {
+            let on = s.gravity && s.gravity_level == *level;
+            radio(gravity, id::GRAVITY + i, level, on)
         }
-        item(root, 63, "Notice nearby pointer", s.cursor_awareness);
-        item(root, 64, "React to recent play and pats", s.mood);
+        self.build_settings(root);
+        if shift {
+            self.build_animations(root);
+        }
+        separator(root);
+        entry(root, id::HOME, "&Bring home", false);
+        entry(root, id::QUIT, "Qui&t Kimmix", false);
+        (root, windows)
+    }
+    unsafe fn build_quiet(&self, root: HMENU) {
+        let label = match self.quiet_minutes_left() {
+            Some(minutes) => format!("&Quiet mode ({minutes} min left)"),
+            None if self.quiet() => "&Quiet mode (on)".into(),
+            None => "&Quiet mode".into(),
+        };
+        let menu = sub(root, &label);
+        if self.quiet() {
+            item(menu, id::QUIET_OFF, "Turn off", false);
+            separator(menu);
+        }
+        for (id, length, label) in [
+            (id::QUIET_HALF_HOUR, Length::HalfHour, "For 30 minutes"),
+            (id::QUIET_HOUR, Length::Hour, "For 1 hour"),
+            (id::QUIET_OPEN, Length::Open, "Until I turn it off"),
+        ] {
+            radio(menu, id, label, self.quiet_length() == Some(length));
+        }
+    }
+    unsafe fn build_settings(&self, root: HMENU) {
+        let s = &self.settings;
+        let menu = sub(root, "S&ettings");
+        entry(menu, id::TYPING, "Laptop while &typing", s.typing);
+        entry(menu, id::TOP, "Always &on top", s.top);
+        let label = "&Hide during fullscreen";
+        entry(menu, id::FULLSCREEN, label, s.hide_fullscreen);
         let startup = !self.test && !self.audit && startup::enabled(startup::NAME);
-        item(root, 56, "Start with Windows", startup);
-        let agents = sub(root, "Connect coding agents");
+        entry(menu, id::STARTUP, "Start with &Windows", startup);
+        separator(menu);
+        let agents = sub(menu, "&Connect coding agents");
         for (i, agent) in connect::AGENTS.iter().enumerate() {
             let state = if self.test || self.audit {
                 None
@@ -249,15 +338,73 @@ impl Pet {
                 agent.state()
             };
             match state {
-                Some(on) => item(agents, 57 + i, agent.name, on),
+                Some(on) => item(agents, id::AGENT + i, agent.name, on),
                 None => item(agents, 0, &format!("{} (not found)", agent.name), false),
             }
         }
-        AppendMenuW(root, MF_SEPARATOR, 0, null_mut());
-        item(root, 60, "Bring home", false);
-        item(root, 61, "Restart Kimmix", false);
-        item(root, 62, "Quit Kimmix", false);
-        (root, windows)
+        separator(menu);
+        entry(menu, id::RESTART, "&Restart Kimmix", false);
+        let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        item(menu, 0, version, false);
+    }
+    unsafe fn build_animations(&self, root: HMENU) {
+        let menu = sub(root, "&Animations");
+        let mut id = id::ANIMATION;
+        for (group, clips) in ANIMATIONS {
+            let group = sub(menu, group);
+            for &(tag, label) in clips {
+                // Those are only drawn sitting on a window.
+                if tag.starts_with("PERCH_") && !self.perched() {
+                    item(group, 0, label, false);
+                } else {
+                    radio(group, id, label, self.locked && self.action == tag);
+                }
+                id += 1;
+            }
+        }
+    }
+    /// Shows a clip chosen from the menu, held or once through.
+    fn preview(&mut self, tag: &'static str) {
+        match tag {
+            "IDLE" | "WALK" | "SIT" | "LURK" | "BOX" | "LAPTOP" | "SIT_D" => self.hold(tag),
+            _ if behavior::is_music(tag) || behavior::is_agent_activity(tag) => self.hold(tag),
+            "JUMP" | "STAND" | "STAND_D" => {
+                self.locked = false;
+                self.play(tag, 0, 0)
+            }
+            "PAT" | "PICKUP" | "CURIOUS" | "SNEEZE" | "REBOOT" | "FALL" | "PANIC" | "DOZE"
+            | "STARTLE" | "EDGE" => self.react(tag),
+            _ if !self.flying => {
+                // The labels name screen sides, which mirroring swaps.
+                let action = match tag {
+                    "GAZE_LEFT" if self.facing < 0 => "GAZE_RIGHT",
+                    "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
+                    action => action,
+                };
+                // Seated ones need a window, and do not restart a real fall.
+                if !action.starts_with("PERCH_") || self.perched() && !self.adrift() {
+                    self.react(action);
+                }
+            }
+            _ => (),
+        }
+    }
+    fn hold(&mut self, tag: &'static str) {
+        if self.flying {
+            self.hold_after_fall(tag)
+        } else {
+            self.locked = true;
+            self.play(tag, 0, 0)
+        }
+    }
+    /// Off, or a strength, which also turns gravity on.
+    fn choose_gravity(&mut self, level: Option<&str>) {
+        if let Some(level) = level {
+            self.settings.gravity_level = level.into();
+        }
+        if self.settings.gravity != level.is_some() {
+            self.toggle_gravity();
+        }
     }
     fn toggle_startup(&mut self) {
         if self.test || self.audit {
@@ -280,10 +427,7 @@ impl Pet {
         let on = agent.state() != Some(true);
         let (text, icon) = match agent.set(on) {
             Ok(_) if !on => return,
-            Ok(note) => {
-                self.settings.signals = true;
-                (note, MB_ICONINFORMATION)
-            }
+            Ok(note) => (note, MB_ICONINFORMATION),
             Err(error) => (
                 format!("{error}\n\nKimmix did not change it."),
                 MB_ICONWARNING,
@@ -300,38 +444,13 @@ impl Pet {
         });
     }
     unsafe fn select(&mut self, id: usize, windows: &[(HWND, String)]) {
-        if id != 0 && !matches!(id, 70 | 71) {
-            self.stop_fetch();
-        }
-        let s = &mut self.settings;
+        let clip = id
+            .checked_sub(id::ANIMATION)
+            .and_then(|i| animations().nth(i));
+        let window = id.checked_sub(id::WINDOW).and_then(|i| windows.get(i));
         match id {
-            70 => self.start_fetch(),
-            71 => self.stop_fetch(),
-            72 => s.window_climbing = !s.window_climbing,
-            73 => {
-                s.idle_details = !s.idle_details;
-                self.details = Default::default();
-            }
-            74..=77 => {
-                if !self.flying {
-                    self.react(DETAILS[id - 74].0);
-                }
-            }
-            78..=94 => {
-                if !self.flying {
-                    // The labels name screen sides, which mirroring swaps.
-                    let action = match REACTIONS[id - 78].0 {
-                        "GAZE_LEFT" if self.facing < 0 => "GAZE_RIGHT",
-                        "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
-                        action => action,
-                    };
-                    // Seated ones need a window, and do not restart a real fall.
-                    if !action.starts_with("PERCH_") || self.perched() && !self.adrift() {
-                        self.react(action);
-                    }
-                }
-            }
-            1 => {
+            id::RELEASE => {
+                self.stop_fetch();
                 self.signals = Default::default();
                 if self.flying {
                     self.locked = false;
@@ -340,39 +459,31 @@ impl Pet {
                     self.react("IDLE")
                 }
             }
-            2 => self.detach(true),
-            10 => self.toggle_gravity(),
-            11 => {
-                s.platforms = !s.platforms;
-                if !s.platforms && s.gravity && self.perched() {
-                    self.drop_window()
-                }
+            id::LEAVE_PERCH => {
+                self.stop_fetch();
+                self.detach(true)
             }
-            12 => s.window_jumps = !s.window_jumps,
-            16 => s.balance = !s.balance,
-            13 => s.throwing = !s.throwing,
-            14 => s.bounce = !s.bounce,
-            15 => s.hard_landing = !s.hard_landing,
-            20..=23 => s.gravity_level = LEVELS[id - 20].into(),
-            30 => s.music = "Off".into(),
-            31..=33 => s.music = MUSIC[id - 31].0.into(),
-            38 => s.beat_sync = !s.beat_sync,
-            39 => s.dj_meter = !s.dj_meter,
-            40..=48 => self.resize(SIZES[id - 40]),
-            50 => {
-                s.roam = !s.roam;
-                if self.action == "WALK" {
-                    self.react("IDLE")
-                }
-            }
-            51 => s.typing = !s.typing,
-            52 => s.sleep = !s.sleep,
-            53 => s.hide_fullscreen = !s.hide_fullscreen,
-            54 => {
-                s.top = !s.top;
+            id::FETCH => self.start_fetch(),
+            id::STOP_FETCH => self.stop_fetch(),
+            id::QUIET_HALF_HOUR => self.start_quiet(Length::HalfHour),
+            id::QUIET_HOUR => self.start_quiet(Length::Hour),
+            id::QUIET_OPEN => self.start_quiet(Length::Open),
+            id::QUIET_OFF => self.end_quiet(),
+            id::MUSIC_OFF => self.settings.music = "Off".into(),
+            id::MUSIC..=33 => self.settings.music = MUSIC[id - id::MUSIC].0.into(),
+            id::SIZE..=48 => self.resize(SIZES[id - id::SIZE]),
+            id::GRAVITY_OFF => self.choose_gravity(None),
+            id::GRAVITY..=54 => self.choose_gravity(Some(LEVELS[id - id::GRAVITY])),
+            id::TYPING => self.settings.typing = !self.settings.typing,
+            id::TOP => {
+                self.settings.top = !self.settings.top;
                 SetWindowPos(
                     self.hwnd,
-                    if s.top { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                    if self.settings.top {
+                        HWND_TOPMOST
+                    } else {
+                        HWND_NOTOPMOST
+                    },
                     0,
                     0,
                     0,
@@ -380,49 +491,44 @@ impl Pet {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
-            55 => {
-                s.signals = !s.signals;
-                self.signals = Default::default();
-            }
-            56 => self.toggle_startup(),
-            57..=58 => self.toggle_agent(&connect::AGENTS[id - 57]),
-            60 => self.home(),
-            61 | 62 => {
-                self.restart = id == 61;
+            id::FULLSCREEN => self.settings.hide_fullscreen = !self.settings.hide_fullscreen,
+            id::STARTUP => self.toggle_startup(),
+            id::AGENT..=66 => self.toggle_agent(&connect::AGENTS[id - id::AGENT]),
+            id::HOME => self.home(),
+            id::RESTART | id::QUIT => {
+                self.restart = id == id::RESTART;
                 self.quit = true
             }
-            63 => self.toggle_cursor_awareness(),
-            64 => self.toggle_mood(),
-            100..=109 => {
-                let key = POSES[id - 100].0;
-                let held = !matches!(key, "JUMP" | "STAND" | "STAND_D");
-                if held && self.flying {
-                    self.hold_after_fall(key)
-                } else {
-                    self.locked = held;
-                    self.play(key, 0, 0)
-                }
-            }
-            110..=119 => self.react(POSES[id - 100].0),
-            120..=127 => {
-                let key = MUSIC.iter().chain(&AGENT_POSES).nth(id - 120).unwrap().0;
-                if self.flying {
-                    self.hold_after_fall(key)
-                } else {
-                    self.locked = true;
-                    self.play(key, 0, 0)
-                }
-            }
-            200.. => {
-                if let Some((h, _)) = windows.get(id - 200) {
+            _ => {
+                if let Some((tag, _)) = clip {
+                    self.stop_fetch();
+                    self.preview(tag);
+                } else if let Some((h, _)) = window {
+                    self.stop_fetch();
                     self.perch(*h)
+                } else {
+                    return;
                 }
             }
-            _ => return,
         }
         self.dirty = true;
     }
 }
+
+#[cfg(test)]
+fn animation(tag: &str) -> usize {
+    id::ANIMATION + animations().position(|clip| clip.0 == tag).unwrap()
+}
+
+#[cfg(test)]
+const SEATED_PREVIEWS: [&str; 6] = [
+    "PERCH_COYOTE",
+    "PERCH_LEAN_BACK",
+    "PERCH_LEAN_FORWARD",
+    "PERCH_WOBBLE",
+    "PERCH_SLIP_BACK",
+    "PERCH_SLIP_FORWARD",
+];
 
 #[test]
 fn commands() {
@@ -434,40 +540,271 @@ fn commands() {
     let center = p.x + p.w() as f64 / 2.;
     let bottom = p.y + p.h() as f64;
     for (i, &size) in SIZES.iter().enumerate() {
-        unsafe { p.select(40 + i, &[]) };
+        unsafe { p.select(id::SIZE + i, &[]) };
         assert_eq!(p.settings.size, size);
         assert_eq!(p.x + p.w() as f64 / 2., center);
         assert_eq!(p.y + p.h() as f64, bottom);
     }
-    for (i, &(tag, _)) in POSES.iter().chain(&MUSIC).chain(&AGENT_POSES).enumerate() {
-        unsafe { p.select(100 + i, &[]) };
-        assert_eq!(p.action, tag);
-        if i >= POSES.len() + MUSIC.len() {
-            assert!(p.locked);
-        }
+    for tag in [
+        "IDLE",
+        "WALK",
+        "SIT",
+        "LURK",
+        "BOX",
+        "LAPTOP",
+        "SIT_D",
+        "MUSIC_DJ",
+        "AGENT_SUBS",
+    ] {
+        unsafe { p.select(animation(tag), &[]) };
+        assert_eq!((p.action, p.locked), (tag, true));
     }
     for (i, &(tag, _)) in MUSIC.iter().enumerate() {
-        unsafe { p.select(31 + i, &[]) };
+        unsafe { p.select(id::MUSIC + i, &[]) };
         assert_eq!(p.settings.music, tag);
     }
-    for id in (34..=37).chain(128..=131) {
+    // Gaps between the ids, such as those of switches that are gone, do nothing.
+    p.dirty = false;
+    let settings = serde_json::to_value(&p.settings).unwrap();
+    for id in [0, 3, 12, 16, 34, 38, 39, 49, 55, 59, 67, 72, 73, 99, 199] {
         unsafe { p.select(id, &[]) };
-        assert_eq!(p.settings.music, "MUSIC_DANCE");
-        assert_eq!(p.action, "AGENT_SUBS");
+        assert!(!p.dirty && p.action == "AGENT_SUBS", "{id}");
+        assert_eq!(serde_json::to_value(&p.settings).unwrap(), settings);
     }
     unsafe {
-        p.select(1, &[]);
-        p.select(30, &[])
+        p.select(id::RELEASE, &[]);
+        p.select(id::MUSIC_OFF, &[])
     };
-    assert!(!p.locked && p.settings.music == "Off");
-    for id in [
-        10, 11, 12, 13, 14, 15, 16, 38, 39, 50, 51, 52, 53, 55, 63, 64, 72, 73,
+    assert!(!p.locked && p.action == "IDLE" && p.settings.music == "Off");
+    for (id, key) in [
+        (id::TYPING, "Typing"),
+        (id::TOP, "Top"),
+        (id::FULLSCREEN, "HideFullscreen"),
     ] {
-        let initial = serde_json::to_value(&p.settings).unwrap();
+        let mut expected = serde_json::to_value(&p.settings).unwrap();
+        expected[key] = false.into();
         unsafe { p.select(id, &[]) };
-        assert_ne!(serde_json::to_value(&p.settings).unwrap(), initial);
+        assert_eq!(serde_json::to_value(&p.settings).unwrap(), expected);
         unsafe { p.select(id, &[]) };
-        assert_eq!(serde_json::to_value(&p.settings).unwrap(), initial);
+    }
+    assert!(p.settings.typing && p.settings.top && p.settings.hide_fullscreen);
+    for (id, quiet) in [
+        (id::QUIET_HALF_HOUR, true),
+        (id::QUIET_OFF, false),
+        (id::QUIET_HOUR, true),
+        (id::QUIET_OPEN, true),
+        (id::QUIET_OFF, false),
+    ] {
+        unsafe { p.select(id, &[]) };
+        assert_eq!(p.quiet(), quiet);
+    }
+}
+
+#[test]
+fn gravity_choices_turn_it_on_and_off() {
+    let mut p = Pet::new();
+    p.test = true;
+    for (i, &level) in LEVELS.iter().enumerate() {
+        p.settings.gravity = false;
+        unsafe { p.select(id::GRAVITY + i, &[]) };
+        assert!(p.settings.gravity && p.settings.gravity_level == level);
+        unsafe { p.select(id::GRAVITY + i, &[]) };
+        assert!(p.settings.gravity && p.settings.gravity_level == level);
+    }
+    p.sit_for_test();
+    p.play("WALK", 0, 0);
+    unsafe { p.select(id::GRAVITY_OFF, &[]) };
+    assert!(!p.settings.gravity && p.perched() && p.action == "PERCH");
+    unsafe { p.select(id::GRAVITY_OFF, &[]) };
+    assert!(!p.settings.gravity && p.settings.gravity_level == "Heavy");
+
+    let mut p = Pet::new();
+    p.test = true;
+    p.launch(0.0, 0.0, false);
+    unsafe { p.select(id::GRAVITY_OFF, &[]) };
+    assert!(!p.flying && p.action == "IDLE");
+}
+
+#[cfg(test)]
+struct Entry {
+    label: String,
+    grayed: bool,
+    checked: bool,
+    radio: bool,
+    sub: Vec<Entry>,
+}
+
+/// Reads a menu back from Windows.
+#[cfg(test)]
+unsafe fn read(menu: HMENU) -> Vec<Entry> {
+    (0..GetMenuItemCount(menu) as u32)
+        .filter_map(|i| {
+            let mut info = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as _,
+                fMask: MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU,
+                ..Default::default()
+            };
+            assert!(GetMenuItemInfoW(menu, i, 1, &mut info) != 0);
+            if info.fType & MFT_SEPARATOR != 0 {
+                return None;
+            }
+            let mut text = [0; 512];
+            let n = GetMenuStringW(menu, i, text.as_mut_ptr(), 512, MF_BYPOSITION);
+            Some(Entry {
+                label: String::from_utf16_lossy(&text[..n as usize]),
+                grayed: info.fState & MFS_GRAYED != 0,
+                checked: info.fState & MFS_CHECKED != 0,
+                radio: info.fType & MFT_RADIOCHECK != 0,
+                sub: if info.hSubMenu.is_null() {
+                    Vec::new()
+                } else {
+                    read(info.hSubMenu)
+                },
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn shown(pet: &Pet, shift: bool) -> Vec<Entry> {
+    unsafe {
+        let (menu, _) = pet.build_menu(shift);
+        let entries = read(menu);
+        DestroyMenu(menu);
+        entries
+    }
+}
+
+#[cfg(test)]
+fn labels(entries: &[Entry]) -> Vec<&str> {
+    entries.iter().map(|e| e.label.as_str()).collect()
+}
+
+#[cfg(test)]
+fn under<'a>(entries: &'a [Entry], start: &str) -> &'a [Entry] {
+    &entries
+        .iter()
+        .find(|e| e.label.starts_with(start))
+        .unwrap()
+        .sub
+}
+
+#[cfg(test)]
+fn unique_letters(entries: &[Entry]) {
+    let letters: Vec<_> = entries
+        .iter()
+        .filter_map(|e| {
+            let label = e.label.replace("&&", "");
+            let at = label.find('&')?;
+            label[at + 1..].chars().next()?.to_lowercase().next()
+        })
+        .collect();
+    let distinct: std::collections::HashSet<_> = letters.iter().collect();
+    assert_eq!(distinct.len(), letters.len(), "{:?}", labels(entries));
+}
+
+#[test]
+fn the_menu_lists_actions_and_a_few_settings() {
+    let mut p = Pet::new();
+    p.test = true;
+    p.y = p.floor_y();
+    let menu = shown(&p, false);
+    assert_eq!(
+        labels(&menu)[1..],
+        [
+            "Sit on a &window",
+            "&Quiet mode",
+            "&Music",
+            "Si&ze",
+            "&Gravity",
+            "S&ettings",
+            "&Bring home",
+            "Qui&t Kimmix"
+        ]
+    );
+    assert!(menu[0].label.starts_with("Play &fetch"));
+    let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        labels(under(&menu, "S&ettings")),
+        [
+            "Laptop while &typing",
+            "Always &on top",
+            "&Hide during fullscreen",
+            "Start with &Windows",
+            "&Connect coding agents",
+            "&Restart Kimmix",
+            version.as_str()
+        ]
+    );
+    assert!(under(&menu, "S&ettings").last().unwrap().grayed);
+    assert_eq!(
+        labels(under(&menu, "&Quiet")),
+        ["For 30 minutes", "For 1 hour", "Until I turn it off"]
+    );
+    for (start, chosen) in [
+        ("&Music", "DJ scratch"),
+        ("Si&ze", "3×"),
+        ("&Gravity", "Normal"),
+    ] {
+        let on: Vec<_> = under(&menu, start).iter().filter(|e| e.checked).collect();
+        assert!(on.len() == 1 && on[0].radio && on[0].label == chosen);
+    }
+    unique_letters(&menu);
+    unique_letters(under(&menu, "S&ettings"));
+
+    p.locked = true;
+    p.play("BOX", 0, 0);
+    p.start_quiet(Length::HalfHour);
+    p.now += 8 * 60_000 + 1;
+    let menu = shown(&p, true);
+    assert_eq!(menu[0].label, "&Stop holding: Peekaboo box");
+    assert_eq!(menu[1].label, "Play &fetch (stop holding first)");
+    assert!(menu[1].grayed);
+    assert!(labels(&menu).contains(&"&Quiet mode (22 min left)"));
+    assert!(labels(&menu).contains(&"&Animations"));
+    let quiet = under(&menu, "&Quiet");
+    assert_eq!(quiet[0].label, "Turn off");
+    assert!(quiet[1].checked && quiet[1].radio && !quiet[2].checked);
+    unique_letters(&menu);
+    p.start_quiet(Length::Open);
+    assert!(labels(&shown(&p, false)).contains(&"&Quiet mode (on)"));
+}
+
+#[test]
+fn every_clip_is_reachable_from_exactly_one_entry() {
+    let mut p = Pet::new();
+    p.test = true;
+    let mut listed: Vec<_> = animations().map(|clip| clip.0).collect();
+    // The ball is the toy's sprite, not one of his.
+    for &tag in p.clips.keys().filter(|&&tag| tag != "BALL") {
+        // A seated version is what its standing entry shows on a window.
+        let reached = listed
+            .iter()
+            .filter(|&&entry| {
+                entry == tag
+                    || details::seated_clip(entry) == tag
+                    || entry == "IDLE" && tag == "PERCH"
+            })
+            .count();
+        assert_eq!(reached, 1, "{tag}");
+    }
+    let count = listed.len();
+    listed.sort_unstable();
+    listed.dedup();
+    assert_eq!(listed.len(), count);
+    for seated in [false, true] {
+        if seated {
+            p.sit_for_test();
+        }
+        let menu = shown(&p, true);
+        let groups = under(&menu, "&Animations");
+        assert_eq!(labels(groups), ANIMATIONS.map(|group| group.0));
+        assert_eq!(groups.iter().map(|g| g.sub.len()).sum::<usize>(), count);
+        let grayed = groups.iter().flat_map(|g| &g.sub).filter(|e| e.grayed);
+        assert_eq!(
+            grayed.count(),
+            if seated { 0 } else { SEATED_PREVIEWS.len() }
+        );
     }
 }
 
@@ -478,8 +815,24 @@ fn reaction_previews_play_once_without_follow_ups() {
     p.y = p.floor_y();
     for facing in [1, -1] {
         p.facing = facing;
-        for (i, &(tag, label)) in REACTIONS.iter().enumerate() {
-            unsafe { p.select(78 + i, &[]) };
+        for (tag, label) in [
+            "GAZE_LEFT",
+            "GAZE_RIGHT",
+            "GAZE_UP",
+            "GAZE_DOWN",
+            "DUCK",
+            "DIZZY",
+            "WAG",
+            "PEEK",
+            "LAPTOP_DOZE",
+            "EMBARRASSED",
+            "GLITCH",
+        ]
+        .into_iter()
+        .chain(SEATED_PREVIEWS)
+        .map(|tag| (tag, tag))
+        {
+            unsafe { p.select(animation(tag), &[]) };
             // Greyed out away from a window.
             if tag.starts_with("PERCH_") {
                 assert_eq!(p.action, "IDLE", "{label}");
@@ -499,7 +852,7 @@ fn reaction_previews_play_once_without_follow_ups() {
         }
     }
     p.flying = true;
-    unsafe { p.select(84, &[]) };
+    unsafe { p.select(animation("WAG"), &[]) };
     assert_eq!(p.action, "IDLE");
 }
 
@@ -512,7 +865,7 @@ fn gaze_previews_on_a_window_stay_seated() {
         for (i, tag) in GAZE_CLIPS.into_iter().enumerate() {
             p.sit_for_test();
             p.facing = facing;
-            let id = 78 + REACTIONS.iter().position(|r| r.0 == tag).unwrap();
+            let id = animation(tag);
             unsafe { p.select(id, &[]) };
             // Mirroring swaps the sides.
             let shown = if facing < 0 && i < 2 { 1 - i } else { i };
@@ -532,8 +885,8 @@ fn gaze_previews_on_a_window_stay_seated() {
 fn wag_and_twitch_previews_on_a_window_stay_seated() {
     let mut p = Pet::new();
     p.test = true;
-    let wag = 78 + REACTIONS.iter().position(|r| r.0 == "WAG").unwrap();
-    let twitch = 74 + DETAILS.iter().position(|r| r.0 == "EAR_TWITCH").unwrap();
+    let wag = animation("WAG");
+    let twitch = animation("EAR_TWITCH");
     for (id, shown) in [(wag, "PERCH_WAG"), (twitch, "PERCH_EAR_TWITCH")] {
         p.sit_for_test();
         unsafe { p.select(id, &[]) };
@@ -564,7 +917,7 @@ fn reaction_previews_on_a_window_stay_seated() {
         ("PERCH_SLIP_FORWARD", "PERCH_SLIP_FORWARD"),
     ] {
         p.sit_for_test();
-        let id = 78 + REACTIONS.iter().position(|r| r.0 == tag).unwrap();
+        let id = animation(tag);
         unsafe { p.select(id, &[]) };
         assert_eq!((p.action, p.locked), (shown, false));
         let (first, last) = p.clips[shown];
@@ -581,12 +934,12 @@ fn reaction_previews_on_a_window_stay_seated() {
 #[test]
 fn picks_during_a_fall() {
     for (id, pose, sleepy) in [
-        (106, "BOX", false),
-        (106, "BOX", true),
-        (121, "MUSIC_CHILL", false),
-        (121, "MUSIC_CHILL", true),
-        (125, "AGENT_BUILD", true),
-        (1, "IDLE", false),
+        ("BOX", "BOX", false),
+        ("BOX", "BOX", true),
+        ("MUSIC_CHILL", "MUSIC_CHILL", false),
+        ("MUSIC_CHILL", "MUSIC_CHILL", true),
+        ("AGENT_BUILD", "AGENT_BUILD", true),
+        ("", "IDLE", false),
     ] {
         let mut p = Pet::new();
         p.test = true;
@@ -596,19 +949,35 @@ fn picks_during_a_fall() {
         p.now = 10_000;
         p.x = f64::from(p.bounds.left + 200);
         p.y = p.floor_y() - 100.0;
-        if id == 1 {
+        if id.is_empty() {
             p.locked = true;
             p.play("BOX", 0, 0);
         }
         p.launch(0.0, 0.0, sleepy);
-        unsafe { p.select(id, &[]) };
+        let command = if id.is_empty() {
+            id::RELEASE
+        } else {
+            animation(id)
+        };
+        unsafe { p.select(command, &[]) };
         assert!(p.flying);
-        assert_eq!(p.action, if sleepy && id == 1 { "DOZE" } else { "FALL" });
+        assert_eq!(
+            p.action,
+            if sleepy && id.is_empty() {
+                "DOZE"
+            } else {
+                "FALL"
+            }
+        );
         for _ in 0..200 {
             p.now += 16;
             p.tick();
         }
         assert!(!p.flying);
-        assert_eq!((p.action, p.locked), (pose, id != 1), "{id} {sleepy}");
+        assert_eq!(
+            (p.action, p.locked),
+            (pose, !id.is_empty()),
+            "{id} {sleepy}"
+        );
     }
 }

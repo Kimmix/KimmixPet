@@ -834,8 +834,10 @@ impl Pet {
         if f64::from(self.dir) * (center - f64::from(edge)) < 0.0 {
             return;
         }
+        // In quiet mode a nudged walk turns back rather than hopping down.
         if (self.dir < 0 && self.x <= f64::from(self.bounds.left))
             || (self.dir > 0 && self.x + f64::from(self.w()) >= f64::from(self.bounds.right))
+            || self.quiet() && !self.locked
         {
             self.dir = -self.dir;
             self.facing = self.dir;
@@ -885,6 +887,7 @@ impl Pet {
             && self.settings.platforms
             && self.settings.window_jumps
             && self.settings.roam
+            && !self.quiet()
             && !self.locked
             && !self.pressed
             && !self.flying

@@ -1,6 +1,6 @@
 # KimmixPet companion behavior plan
 
-**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. The pause in the air when his window goes away ships in v0.8.3. Balancing on a moving window and slipping off ship in v0.9.0. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
+**Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. The pause in the air when his window goes away ships in v0.8.3. Balancing on a moving window and slipping off ship in v0.9.0. The shorter menu and Quiet mode ship in v0.10.0. Older sections below still name switches that v0.10.0 removed. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope
 
@@ -186,6 +186,16 @@ Rubbing the pointer back and forth over his lower body while he sits gets him up
 - **Not verified.** The speeds need playtesting with a real mouse.
 
 Additional toys and window interactions remain outside this scope.
+
+### Shorter menu and Quiet mode · v0.10.0
+
+His behaviors are meant to be discovered, so the menu no longer lists them. It keeps actions and the settings that affect the user's PC or work.
+
+- **Always on:** roaming, resting, pointer awareness, idle details, mood, balancing, throwing, bounce, hard landings, window landings, window jumps, window climbing, beat sync, the DJ level meter and signals. Window climbing was off by default before. Old saved values are ignored.
+- **Still a choice:** size, music response, gravity and its strength, Laptop while typing, Always on top, Hide during fullscreen, Start with Windows and Connect coding agents.
+- **Animations** appears only when Shift is held as the menu opens, so the clips are not given away.
+- **Stop holding** replaces Automatic and appears only while a pose is held.
+- **Quiet mode** lasts 30 minutes, an hour or until turned off. He starts nothing himself except falling asleep, and ignores the pointer, music, typing and signals. Clicks, pats, nudges, throws and window physics still work. Only the open-ended choice is saved.
 
 ## Integration record · 28 December 2026
 

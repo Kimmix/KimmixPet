@@ -22,6 +22,7 @@ mod menu;
 mod mood;
 mod native;
 mod physics;
+mod quiet;
 mod render;
 mod signal;
 mod startup;
@@ -33,54 +34,74 @@ use physics::Physics;
 #[serde(default, rename_all = "PascalCase")]
 struct Settings {
     size: f64,
-    roam: bool,
-    cursor_awareness: bool,
-    mood: bool,
     typing: bool,
-    sleep: bool,
     top: bool,
     x: Option<i32>,
     y: Option<i32>,
     music: String,
-    beat_sync: bool,
     hide_fullscreen: bool,
-    dj_meter: bool,
     gravity: bool,
-    platforms: bool,
-    throwing: bool,
-    bounce: bool,
-    hard_landing: bool,
     gravity_level: String,
+    /// Quiet mode until it is turned off.
+    quiet: bool,
+    // His behaviours are there to be discovered, so they are always on. They are
+    // fields only so that tests can switch one off.
+    #[serde(skip)]
+    roam: bool,
+    #[serde(skip)]
+    cursor_awareness: bool,
+    #[serde(skip)]
+    mood: bool,
+    #[serde(skip)]
+    sleep: bool,
+    #[serde(skip)]
+    beat_sync: bool,
+    #[serde(skip)]
+    dj_meter: bool,
+    #[serde(skip)]
+    platforms: bool,
+    #[serde(skip)]
+    throwing: bool,
+    #[serde(skip)]
+    bounce: bool,
+    #[serde(skip)]
+    hard_landing: bool,
+    #[serde(skip)]
     window_jumps: bool,
+    #[serde(skip)]
     window_climbing: bool,
+    #[serde(skip)]
     idle_details: bool,
+    #[serde(skip)]
     signals: bool,
+    #[serde(skip)]
     balance: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             size: 3.,
-            roam: true,
-            cursor_awareness: true,
-            mood: true,
             typing: true,
-            sleep: true,
             top: true,
             x: None,
             y: None,
             music: "MUSIC_DJ".into(),
-            beat_sync: true,
             hide_fullscreen: true,
-            dj_meter: true,
             gravity: true,
+            gravity_level: "Normal".into(),
+            quiet: false,
+            roam: true,
+            cursor_awareness: true,
+            mood: true,
+            sleep: true,
+            beat_sync: true,
+            dj_meter: true,
             platforms: true,
             throwing: true,
             bounce: true,
             hard_landing: true,
-            gravity_level: "Normal".into(),
             window_jumps: true,
-            window_climbing: false,
+            window_climbing: true,
             idle_details: true,
             signals: true,
             balance: true,
@@ -174,6 +195,7 @@ struct Pet {
     physics: Physics,
     details: details::Details,
     fetch: Option<toys::Fetch>,
+    quiet_timer: quiet::Timer,
     landing: bool,
     pending: bool,
     visible_until: i64,
@@ -373,6 +395,8 @@ impl Pet {
     }
     fn update_audio(&mut self) {
         let active = !self.hidden && !self.test && !self.audit;
+        // In quiet mode nothing is captured, not even for a held pose.
+        let active = active && !self.quiet();
         let dj = active && self.action == "MUSIC_DJ";
         if dj {
             self.audio
@@ -437,24 +461,26 @@ fn display_scaling_keeps_feet_and_chosen_size() {
 }
 
 #[test]
-fn companion_settings_default_and_round_trip_with_existing_fields() {
-    let legacy = br#"{
-        "Size":1.75,"Roam":false,"Typing":false,"Sleep":false,"Top":false,
-        "X":-1200,"Y":500,"Music":"MUSIC_CHILL","BeatSync":false,
-        "HideFullscreen":false,"DjMeter":false,"Gravity":false,"Platforms":false,
-        "Throwing":false,"Bounce":false,"HardLanding":false,"GravityLevel":"Moon",
-        "WindowJumps":false,"Signals":false
+fn behaviours_switched_off_by_an_old_file_are_on_again() {
+    let old = br#"{
+        "Size":1.75,"Roam":false,"CursorAwareness":false,"Mood":false,"Typing":false,
+        "Sleep":false,"Top":false,"X":-1200,"Y":500,"Music":"MUSIC_CHILL",
+        "BeatSync":false,"HideFullscreen":false,"DjMeter":false,"Gravity":false,
+        "Platforms":false,"Throwing":false,"Bounce":false,"HardLanding":false,
+        "GravityLevel":"Moon","WindowJumps":false,"WindowClimbing":false,
+        "IdleDetails":false,"Signals":false,"Balance":false
     }"#;
-    let saved: serde_json::Value = serde_json::from_slice(legacy).unwrap();
-    let mut settings = Settings::parse(legacy).unwrap();
-    assert!(settings.cursor_awareness && settings.mood);
-    settings.cursor_awareness = false;
-    settings.mood = false;
-    let encoded = serde_json::to_vec(&settings).unwrap();
-    let round_trip = Settings::parse(&encoded).unwrap();
-    assert!(!round_trip.cursor_awareness && !round_trip.mood);
-    let round_trip = serde_json::to_value(round_trip).unwrap();
-    for (key, value) in saved.as_object().unwrap() {
-        assert_eq!(round_trip[key], *value, "{key}");
+    let s = Settings::parse(old).unwrap();
+    assert!(s.roam && s.cursor_awareness && s.mood && s.sleep && s.beat_sync && s.dj_meter);
+    assert!(s.platforms && s.throwing && s.bounce && s.hard_landing && s.window_jumps);
+    assert!(s.window_climbing && s.idle_details && s.signals && s.balance && !s.quiet);
+    let kept: serde_json::Value = serde_json::from_slice(old).unwrap();
+    let saved = serde_json::to_value(&s).unwrap();
+    let saved = saved.as_object().unwrap();
+    assert_eq!(saved.len(), 10);
+    for (key, value) in saved {
+        if key != "Quiet" {
+            assert_eq!(*value, kept[key], "{key}");
+        }
     }
 }

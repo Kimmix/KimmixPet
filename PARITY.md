@@ -5,7 +5,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 ## Window, preferences and controls
 
 - [x] Embed the existing sprite sheet, frame metadata and icon. Display the transparent 80 × 68 sprite with nearest-neighbor scaling in a borderless window without a taskbar button or activation on initial show.
-- [ ] Provide the pet and notification-area menus, check marks and animation previews. Support Automatic, Always on top, Bring home, Restart Kimmix and Quit Kimmix. Tray left-click brings the pet home on the pointer’s monitor.
+- [ ] Provide the pet and notification-area menus, check marks and, with Shift held, animation previews. Support releasing a held pose, Always on top, Bring home, Restart Kimmix and Quit Kimmix. Tray left-click brings the pet home on the pointer’s monitor.
 - [x] Support 1×, 1.25×, 1.5×, 1.75× and whole steps from 2× through 6×, with a 3× default, multiplied by the display scaling of the current monitor. Preserve the horizontal center and bottom when resizing on the desktop, and the seat anchor when resizing on a ledge. Clamp placement to the monitor work area, and return to a visible monitor when the current one disappears.
 - [x] Preserve preferences and desktop position across launches, including when quitting or restarting from a perch. Read existing settings from `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. Handle absent settings with defaults, replace only invalid values and keep a copy of an unreadable file. Manual poses and attached windows are session state. Restart releases the single-instance guard and relaunches in Automatic mode. Register with Windows startup only on request, and remove the entry when turned off.
 
@@ -14,7 +14,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 - [x] Verify all 666 frames and 62 tags, using inclusive tag bounds and exported durations with monotonic deadlines. Match each clip’s intro, loop, hold and return behavior. DJ, Chill, Dance and the five agent activities each loop through 16 frames. Laptop repeats its last four frames. Dramatic flop keeps its stars and wobble moving until he gets up, without replaying the impact dust. Mirror the right-facing walk when traveling left.
 - [x] Match the Windows double-click interval. A single click triggers Glitch jump at once and a second click interrupts it with Dramatic flop followed by Spring up. Drag starts pickup, loops while held and uses height-matched landing frames on a very short drag. Handle lost pointer capture and restore held poses after regular landings, including one picked from the menu during the fall.
 - [x] Trigger the head-pat reaction on a horizontal pass and reversal inside the head area. Restore the previous held pose or automatic desktop or seated animation afterward. Shuffle curious ears, sneeze and visor reboot once per cycle without adjacent repeats.
-- [ ] Preserve action priorities and transitions. Active clicks and held poses take precedence over music. Music takes precedence over rest, typing and roaming. Automatic rest begins after 60 seconds without input and uses the blanket from 10 pm to 6 am local time. Manual Walk remains available with Roam disabled.
+- [ ] Preserve action priorities and transitions. Active clicks and held poses take precedence over music. Music takes precedence over rest, typing and roaming. Automatic rest begins after 60 seconds without input and uses the blanket from 10 pm to 6 am local time. Manual Walk remains available in Quiet mode.
 - [x] Detect typing from raw keyboard notifications alone. Ignore the steady repeats of a held key by timing. Require ten events spanning at least 250 ms, reset the burst after a gap of at least 850 ms and leave laptop mode after three seconds without activity. Suppress typing briefly after click reactions. Unregister on opt-out and fullscreen hide. Keep key payloads unread.
 
 - [x] Map local Codex and Claude Code hook events to agent poses. Count distinct active helpers per session, prioritize permission requests and handle completion, failure and interruption without storing hook payloads.
@@ -38,7 +38,7 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 - [x] Check the seated tail wag after a pat on a window, and the seated ear twitch that starts only on the first pose of the loop and keeps his gaze. Check that both give way to a click, nudge, work signal or lost window.
 - [ ] Playtest watching, gaze, duck and dizzy thresholds with a real mouse, and review the new clips in the running app at 1× and 3×.
 - [x] Check that a hard landing pauses automatic window jumps for 30 minutes, that another one restarts the wait, and that soft landings and the setting being off do not.
-- [x] Check mood drift, throw streaks, pat and play events, disabling mood and compatibility with older settings.
+- [x] Check mood drift, throw streaks, pat and play events and compatibility with older settings.
 - [x] Check exported companion timings, blink return deadline, twitch cancellation and hidden or stale deadlines.
 - [x] Exercise Fetch on both sides, interrupted phases, work-area changes, timeout and prop styles and cleanup.
 - [x] Exercise climbing on both sides with a native test window, including anchor movement, lost targets and seat transfer.
@@ -47,9 +47,9 @@ Checked rows have automated coverage for the core behavior. Unchecked rows still
 
 ## Gravity, perching and fullscreen
 
-- [x] Default to Normal gravity. Preserve Moon, Light, Normal and Heavy plus separate gravity, throwing, bounce, window landing, hard-landing and targeted jump settings. Match paused releases, flick throws, monitor work-area boundaries, panic falls, bounces, soft landings, hard flops and recovery. Allow free placement with gravity off.
+- [x] Default to Normal gravity. Preserve Off, Moon, Light, Normal and Heavy. Throwing, bounce, window landings, hard landings and targeted jumps are always on since v0.10.0. Match paused releases, flick throws, monitor work-area boundaries, panic falls, bounces, soft landings, hard flops and recovery. Allow free placement with gravity off.
 - [x] Offer manual perching from the window list and snap near an exposed eligible title bar on release. Follow moving and resizing windows, play seated variants as appropriate and return to the previous desktop position on request. Closing, minimizing, maximizing, leaving too little clearance or covering a previously exposed seat for 1.2 seconds causes a fall with gravity on and desktop restoration with gravity off. Falling from sleep plays the sleepy tumble and startled wake-up.
-- [x] Walk exposed ledges, hesitate and hop off. In Automatic mode with Roam, gravity, window landings and targeted jumps enabled, aim for nearby ledges above or below on the same monitor and occasionally jump from the floor. Land gently on a planned target. Fall normally if it disappears. Keep untargeted edge hops available when targeted jumps are off.
+- [x] Walk exposed ledges, hesitate and hop off. With gravity on, no held pose and Quiet mode off, aim for nearby ledges above or below on the same monitor and occasionally jump from the floor. Land gently on a planned target. Fall normally if it disappears.
 - [x] Hide only for detected fullscreen on the pet’s monitor, including when focus is on another monitor. Ignore click-through overlays here and when choosing ledges. Keep the pet visible over normal maximized windows and while the pet has focus. Debounce normal hide checks and protect pickup, flight, landing, recovery and the first loop. Pause animation, keyboard and audio work while hidden, and resume when fullscreen ends or the option is disabled.
 
 ## Music and audio

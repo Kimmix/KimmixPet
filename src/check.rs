@@ -14,7 +14,7 @@ impl Pet {
             }
         }
         let encoded = serde_json::to_value(&self.settings).unwrap();
-        if encoded["DjMeter"] != true
+        if encoded["Quiet"] != false
             || encoded["Gravity"] != false
             || serde_json::from_value::<Settings>(encoded).unwrap().size != 3.
         {
@@ -24,6 +24,18 @@ impl Pet {
         if !self.keys {
             return Err("Keyboard registration".into());
         }
+        self.start_quiet(crate::quiet::Length::HalfHour);
+        self.keyboard(self.wants_keys());
+        if self.keys {
+            return Err("Keyboard kept in quiet mode".into());
+        }
+        self.now += 30 * 60_000;
+        self.keyboard(self.wants_keys());
+        if !self.keys {
+            return Err("Keyboard after quiet mode".into());
+        }
+        self.end_quiet();
+        self.now = 0;
         self.check_behavior()?;
         audio::check_audio()?;
         self.check_physics()?;
@@ -207,17 +219,17 @@ fn clips_and_audio() {
 #[test]
 fn settings_use_defaults_for_missing_fields() {
     let s: Settings =
-        serde_json::from_str(r#"{"Size":1.25,"DjMeter":false,"WindowJumps":false}"#).unwrap();
+        serde_json::from_str(r#"{"Size":1.25,"Typing":false,"WindowJumps":false}"#).unwrap();
     assert_eq!(s.size, 1.25);
-    assert!(!s.dj_meter && !s.window_jumps && s.gravity);
+    assert!(!s.typing && s.window_jumps && s.gravity);
 }
 #[test]
 fn settings_keep_valid_fields_beside_invalid_ones() {
     let s = Settings::parse(
-        br#"{"Typing":"no","Size":1.25,"X":99999999999,"Y":-40,"Future":[1],"Roam":false}"#,
+        br#"{"Typing":"no","Size":1.25,"X":99999999999,"Y":-40,"Future":[1],"Top":false}"#,
     )
     .unwrap();
-    assert!(s.typing && !s.roam && s.x.is_none());
+    assert!(s.typing && !s.top && s.x.is_none());
     assert_eq!((s.size, s.y), (1.25, Some(-40)));
     assert_eq!(
         Settings::parse(b"\xef\xbb\xbf{\"Size\":2}").unwrap().size,

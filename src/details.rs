@@ -202,6 +202,7 @@ impl Pet {
     /// Opens an eye now and then while he holds the automatic daytime nap.
     pub(crate) fn sleepy_peek(&mut self) -> bool {
         if !self.settings.idle_details
+            || self.quiet()
             || self.audit
             || self.menu_open
             || self.action != "SIT"
@@ -338,20 +339,6 @@ mod tests {
             pet.settings.idle_details = true;
             pet.menu_open = false;
         }
-    }
-
-    #[test]
-    fn old_preferences_load_and_new_switches_round_trip() {
-        let mut settings =
-            crate::Settings::parse(br#"{"Size":2,"Roam":false,"Signals":false}"#).unwrap();
-        assert!(!settings.window_climbing && settings.idle_details && settings.cursor_awareness);
-        settings.window_climbing = true;
-        settings.idle_details = false;
-        settings.cursor_awareness = false;
-        let saved = serde_json::to_vec(&settings).unwrap();
-        let restored = crate::Settings::parse(&saved).unwrap();
-        assert!(!restored.roam && !restored.signals && restored.size == 2.);
-        assert!(restored.window_climbing && !restored.idle_details && !restored.cursor_awareness);
     }
 
     #[test]

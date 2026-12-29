@@ -9,23 +9,29 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 ## Controls
 
 - Click to jump at once, double-click to flop, drag and release to drop or throw. Rub back and forth over Kimmix's head to pat him, standing or sitting on a window. While he sits, nudge his bottom the same way and he gets up. On a window he walks a little way along it, away from the pointer. That needs gravity on.
-- Right-click the sprite or tray icon to choose a size, preview animations, select music responses, change physics or perch on an eligible window. **Automatic** releases a held pose. Left-click the tray icon to bring Kimmix to the pointer's monitor.
-- **Physics** controls gravity, throwing, bounce, hard landings, window landings and targeted jumps. With gravity disabled Kimmix stays where you put him. After a hard landing Kimmix does not jump to or climb windows by himself for 30 minutes. You can still put him on one. Turning off **Hard landing reactions** or restarting ends the wait. **Perch on window** works independently. Kimmix leaves his perch when another window covers it for more than about a second. When his window goes away he hangs in the air for two seconds, looks down, and only then falls. If it comes back in time he stays seated. Asleep, he falls at once.
-- **Start with Windows** is off by default. Turning it on adds Kimmix to your own Windows startup apps, using the location of the file you are running. Turn it on again if you move the file.
+- Right-click the sprite or tray icon for the menu. Left-click the tray icon to bring Kimmix to the pointer's monitor.
+- **Play fetch** launches a ball. **Sit on a window** puts him on the window you choose.
+- **Quiet mode** keeps him calm for 30 minutes, an hour or until you turn it off. He stays where he is and does not react to the pointer, music, typing or other programs. He may still fall asleep. You can still click, pat, drag and throw him. Only **Until I turn it off** lasts through a restart.
+- Hold **Shift** while you right-click to add **Animations**, a preview of every clip. Some of them hold their pose. **Stop holding** at the top of the menu releases it.
+- **Gravity** sets how fast he falls. With gravity off Kimmix stays where you put him.
+- **Settings → Start with Windows** is off by default. Turning it on adds Kimmix to your own Windows startup apps, using the location of the file you are running. Turn it on again if you move the file.
 - Sizes follow each display's scaling, so 2× looks the same on a 100% and a 200% display.
-- **Laptop while typing** counts keyboard device notifications without retrieving key values. Holding one key down is recognized by its steady timing and does not count. **Rest after 1 minute** uses the blanket between 10 pm and 6 am. **Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
-- **When music plays** follows Windows media sessions. Select Off or one of three responses. While DJ scratch is active, beat sync analyzes the default multimedia output via WASAPI loopback, including other apps. The level meter works independently. No microphone input, saved audio or network transmission. Some players omit media metadata and irregular rhythms can produce half-time or double-time estimates.
+- **Settings → Laptop while typing** counts keyboard device notifications without retrieving key values. Holding one key down is recognized by its steady timing and does not count. **Settings → Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
+- **Music** follows Windows media sessions. Select Off or one of three responses. During DJ scratch, Kimmix analyzes the default multimedia output via WASAPI loopback to match the beat and show the output level, including other apps. No microphone input, saved audio or network transmission. Some players omit media metadata and irregular rhythms can produce half-time or double-time estimates.
 
-The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An invalid value falls back to its default and the rest are kept. An unreadable file is copied to `settings.invalid.json`. Restarting returns Kimmix to Automatic mode. Diagnostics and benchmarks leave preferences unchanged.
+The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An invalid value falls back to its default and the rest are kept. An unreadable file is copied to `settings.invalid.json`. Switches from versions before 0.10.0 that no longer exist are ignored. Restarting releases a held pose. Diagnostics and benchmarks leave preferences unchanged.
 
 ## Companion behavior
 
-- **Notice nearby pointer** lets an idle Kimmix turn toward the pointer and perk up after a short hover. Move away before approaching again. A stationary pointer does not keep him awake. When the pointer comes close he stops walking, napping, hiding in his box or any other idle action, stands still and follows it with his visor, blinking now and then. He loses interest after it has been still for 15 seconds, and looks again when it moves. On a window ledge he stops walking and follows it with his eye while his tail and legs keep moving, but he does not turn around. Rush the pointer at his head and he ducks. Circle it around him three times within six seconds and he gets dizzy. Both work on a window too.
-- **Idle details** adds occasional blinks and ear twitches, and a rare visor glitch while nothing is near. On a window his ear and visor do the same. It also lets him wag his tail after a head pat, on the desktop or on a window, look embarrassed after a hard landing, peek with one eye during a daytime rest, and nod off over the laptop when you pause after at least 20 seconds of typing. Preview the clips under **Animations** and **Animations → Reactions**.
-- **React to recent play and pats** changes his idle choices during this session. Pats encourage him to stay nearby, finishing Fetch gives him energy, and repeated throws briefly make him less social. These effects fade. Turning mood off resets them.
-- **Play → Fetch** launches a ball on the current display. Use Automatic with Roam and gravity on while Kimmix is standing on the desktop floor. He chases the ball and brings it back. Choose **Stop Play** or pick him up to end the game. The ball lets clicks through.
-- **Physics → Balance on moving windows** is on by default. Drag the window he sits on and he leans against the movement. Shake it and he wobbles. Yank it away hard and he slips off and falls. He only reacts while you move the window by hand, not when Windows snaps it or an app moves it. With gravity off he never slips.
-- **Physics → Climb window sides** is off by default. With Roam, gravity, window landings and window jumps enabled, Kimmix can occasionally climb a nearby unobstructed window edge and pull himself onto the ledge. Try a non-maximized window with its bottom near the desktop floor and room above and beside it.
+Kimmix is meant to be discovered, so his behaviors have no switches. **This section gives them away.**
+
+- **Pointer.** An idle Kimmix turns toward the pointer and perks up after a short hover. Move away before approaching again. A stationary pointer does not keep him awake. When the pointer comes close he stops walking, napping, hiding in his box or any other idle action, stands still and follows it with his visor, blinking now and then. He loses interest after it has been still for 15 seconds, and looks again when it moves. On a window ledge he stops walking and follows it with his eye while his tail and legs keep moving, but he does not turn around. Rush the pointer at his head and he ducks. Circle it around him three times within six seconds and he gets dizzy. Both work on a window too.
+- **Small signs of life.** He blinks and twitches an ear now and then, and his visor rarely glitches while nothing is near. On a window his ear and visor do the same. He wags his tail after a head pat, on the desktop or on a window, looks embarrassed after a hard landing, peeks with one eye during a daytime rest, and nods off over the laptop when you pause after at least 20 seconds of typing. After a minute without input he rests, under a blanket between 10 pm and 6 am.
+- **Mood.** Pats encourage him to stay nearby, finishing fetch gives him energy, and repeated throws briefly make him less social. These effects fade.
+- **Fetch.** Start it while Kimmix stands on the desktop floor with gravity on. He chases the ball on the current display and brings it back. Choose **Stop fetch** or pick him up to end the game. The ball lets clicks through.
+- **Moving windows.** Drag the window he sits on and he leans against the movement. Shake it and he wobbles. Yank it away hard and he slips off and falls. He only reacts while you move the window by hand, not when Windows snaps it or an app moves it. With gravity off he never slips.
+- **Exploring windows.** With gravity on, Kimmix lands on windows, jumps between nearby ones and occasionally climbs a nearby unobstructed window edge to pull himself onto the ledge. Climbing needs a non-maximized window with its bottom near the desktop floor and room above and beside it. After a hard landing he does not jump to or climb windows by himself for 30 minutes. You can still put him on one. Restarting ends the wait.
+- **Losing a window.** Kimmix leaves his perch when another window covers it for more than about a second. When his window goes away he hangs in the air for two seconds, looks down, and only then falls. If it comes back in time he stays seated. Asleep, he falls at once.
 
 ## Signals from other programs
 
@@ -49,23 +55,23 @@ Scripts, build tools and coding agents can tell the running pet what they are do
 | `failed` | Visor reboot | After about 5 seconds |
 | `clear` | Back to normal | |
 
-To preview the five agent animations, right-click Kimmix and open **Animations**. Choose **Automatic** to resume normal behavior. Send an explicit activity with `--signal`, or use the hooks below to follow the agent automatically.
+To preview the five agent animations, hold **Shift**, right-click Kimmix and open **Animations → Coding agents**. Choose **Stop holding** to resume normal behavior. Send an explicit activity with `--signal`, or use the hooks below to follow the agent automatically.
 
 Add `--id` with any name to track several senders separately. When one finishes, Kimmix dances and then resumes the next active sender's animation. `waiting` takes priority over all work activities, and `done` does not cut off another sender's `failed`. Signals without `--id` share one sender, where the latest wins.
 
-Signals take priority over music, typing, rest and roaming, but not over held poses, dragging or falling. During a fullscreen app each sender's latest signal waits until Kimmix is visible again. **React to signals** in the menu turns the feature off, and **Automatic** clears all current signals.
+Signals take priority over music, typing, rest and roaming, but not over held poses, dragging or falling. During a fullscreen app each sender's latest signal waits until Kimmix is visible again. **Quiet mode** clears all current signals and ignores new ones until it ends.
 
 The command does nothing and still exits with 0 when Kimmix is not running. An unknown name exits with 1. It uses a window message on the same desktop, with no network access. The message carries the signal and a number computed from the name, never the name itself.
 
 ### Local Codex and Claude Code hooks
 
-Right-click Kimmix, open **Connect coding agents** and choose **Claude Code** or **Codex**. A check mark means that every event below reaches the copy of Kimmix you are running. Choose it again to disconnect. If you move the file, connect again to update its location.
+Right-click Kimmix, open **Settings → Connect coding agents** and choose **Claude Code** or **Codex**. A check mark means that every event below reaches the copy of Kimmix you are running. Choose it again to disconnect. If you move the file, connect again to update its location.
 
-- Connecting adds Kimmix's own hooks, replaces those of older copies and turns on **React to signals**. Your other hooks and settings stay as they are. The previous version of the file is kept next to it as `settings.before-kimmix.json` or `hooks.before-kimmix.json`. A file that isn't valid JSON is left unchanged.
+- Connecting adds Kimmix's own hooks, and replaces those of older copies. Your other hooks and settings stay as they are. The previous version of the file is kept next to it as `settings.before-kimmix.json` or `hooks.before-kimmix.json`. A file that isn't valid JSON is left unchanged.
 - **Codex needs one more step.** It skips new or changed hooks until you review and trust them in **Settings → Hooks** or with `/hooks` in the CLI.
 - An agent shows as not found until its settings folder exists. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected.
 
-Run Kimmix in **Automatic** with **React to signals** enabled. A hook launches the packaged executable with `--agent-hook codex` or `--agent-hook claude` and pipes the event JSON to standard input. The hook process reads the event name, tool name and identifiers, sends a numeric message to the running Windows pet and exits. It doesn't launch a pet if you closed it, save hook payloads, or approve requests. The existing `--signal NAME --hook` form still accepts a session ID from standard input.
+Kimmix follows the agent unless he is in **Quiet mode** or holding a pose. A hook launches the packaged executable with `--agent-hook codex` or `--agent-hook claude` and pipes the event JSON to standard input. The hook process reads the event name, tool name and identifiers, sends a numeric message to the running Windows pet and exits. It doesn't launch a pet if you closed it, save hook payloads, or approve requests. The existing `--signal NAME --hook` form still accepts a session ID from standard input.
 
 | Event | Animation |
 | --- | --- |

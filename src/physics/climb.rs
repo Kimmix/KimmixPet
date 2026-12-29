@@ -103,6 +103,20 @@ fn overlaps(a: RECT, b: RECT) -> bool {
 }
 
 impl Pet {
+    /// Puts him part way through a climb of a window that does not exist.
+    #[cfg(test)]
+    pub(crate) fn climb_for_test(&mut self) {
+        self.physics.climb = Some(Climb {
+            window: std::ptr::dangling_mut(),
+            process: 0,
+            display: std::ptr::null_mut(),
+            side: Side::Left,
+            corner: Default::default(),
+            phase: Phase::PullUp,
+            desktop: (self.x, self.y),
+        });
+    }
+
     pub fn climbing(&self) -> bool {
         self.physics.climb.is_some()
     }

@@ -28,14 +28,15 @@ function Invoke-IsolatedPet([switch] $CheckDuplicate) {
 }
 Invoke-IsolatedPet -CheckDuplicate
 $result = Get-Content -Raw $settings | ConvertFrom-Json
-if ($result.Size -ne 3 -or !$result.Roam -or !$result.Typing -or $result.Music -ne 'MUSIC_DJ' -or !$result.Gravity -or !$result.WindowJumps) { throw 'Default settings failed' }
+if ($result.Size -ne 3 -or !$result.Typing -or $result.Music -ne 'MUSIC_DJ' -or !$result.Gravity -or $result.GravityLevel -ne 'Normal' -or $result.Quiet -ne $false) { throw 'Default settings failed' }
 
-if (!$result.CursorAwareness -or !$result.IdleDetails -or !$result.Mood -or $result.WindowClimbing -ne $false) { throw 'Companion defaults failed' }
-
-'{"CursorAwareness":false,"Mood":false,"IdleDetails":false,"WindowClimbing":true,"Size":1.25,"Roam":false,"Typing":false,"Music":"MUSIC_BASS","Gravity":false,"HideFullscreen":false,"X":230,"Y":180}' | Set-Content $settings
+# Behaviour switches of older versions are ignored and no longer written.
+'{"CursorAwareness":false,"Mood":false,"IdleDetails":false,"WindowClimbing":false,"Size":1.25,"Roam":false,"Typing":false,"Music":"MUSIC_BASS","Gravity":false,"HideFullscreen":false,"Quiet":true,"X":230,"Y":180}' | Set-Content $settings
 Invoke-IsolatedPet
 $result = Get-Content -Raw $settings | ConvertFrom-Json
-if ($result.Size -ne 1.25 -or $result.Roam -or $result.Typing -or $result.Gravity -or $result.HideFullscreen -or !$result.WindowJumps) { throw 'Saved settings failed' }
-if ($result.CursorAwareness -ne $false -or $result.IdleDetails -ne $false -or $result.Mood -ne $false -or !$result.WindowClimbing) { throw 'Companion persistence failed' }
+if ($result.Size -ne 1.25 -or $result.Typing -or $result.Gravity -or $result.HideFullscreen -or !$result.Quiet) { throw 'Saved settings failed' }
+$old = 'Roam', 'CursorAwareness', 'Mood', 'IdleDetails', 'WindowClimbing'
+if ($result.PSObject.Properties.Name | Where-Object { $_ -in $old }) { throw 'Removed switches were saved' }
+if (Test-Path (Join-Path $root KimmixPet-Rust/settings.invalid.json)) { throw 'Old settings were treated as invalid' }
 if ($result.Music -ne 'Off') { throw 'Removed music preference fallback failed' }
 'Isolated startup, duplicate guard, settings defaults, persistence and music fallback passed.'

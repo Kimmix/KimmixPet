@@ -699,15 +699,4 @@ mod tests {
             assert_eq!((pet.action, pet.flying), ("PERCH", false), "{clip}");
         }
     }
-
-    #[test]
-    fn the_setting_is_saved_and_old_files_have_it_on() {
-        assert!(Settings::parse(b"{}").unwrap().balance);
-        let settings = Settings {
-            balance: false,
-            ..Default::default()
-        };
-        let saved = serde_json::to_vec(&settings).unwrap();
-        assert!(!Settings::parse(&saved).unwrap().balance);
-    }
 }

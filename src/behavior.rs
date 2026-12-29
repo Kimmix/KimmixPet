@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, GetLastInputInfo, LASTINPUTINFO,
 };
 
-const IDLE_ACTIONS: [&str; 3] = ["CURIOUS", "SNEEZE", "REBOOT"];
+pub(crate) const IDLE_ACTIONS: [&str; 3] = ["CURIOUS", "SNEEZE", "REBOOT"];
 const MUSIC_ACTIONS: [&str; 3] = ["MUSIC_DJ", "MUSIC_CHILL", "MUSIC_DANCE"];
 
 pub(crate) fn is_music(action: &str) -> bool {
@@ -86,6 +86,14 @@ pub struct Behavior {
     down: (i32, i32),
     origin: (f64, f64),
     second_click: bool,
+}
+
+impl Behavior {
+    /// Forgets what he was in the middle of by himself.
+    pub(crate) fn forget_background(&mut self) {
+        self.woken = false;
+        self.ambient = false;
+    }
 }
 
 impl Pet {
@@ -177,7 +185,7 @@ impl Pet {
         self.behavior
             .awareness
             .watching()
-            .filter(|_| self.settings.cursor_awareness && !self.locked)
+            .filter(|_| self.settings.cursor_awareness && !self.locked && !self.quiet())
     }
 
     /// Plays a one-shot that stays part of an ongoing automatic activity.
@@ -215,7 +223,12 @@ impl Pet {
             && !self.flying
             && !self.signal_pending()
             && !self.typing()
-            && !(self.music_playing && is_music(&self.settings.music))
+            && !self.hears_music()
+    }
+
+    /// Music that he answers.
+    fn hears_music(&self) -> bool {
+        self.music_playing && is_music(&self.settings.music) && !self.quiet()
     }
 
     #[cfg(test)]
@@ -453,6 +466,7 @@ impl Pet {
     pub fn tick(&mut self) {
         let elapsed = (self.now - self.last_tick).clamp(0, 75);
         self.last_tick = self.now;
+        self.expire_quiet();
         if self.hidden {
             self.reset_cursor_tracking();
             return;
@@ -470,7 +484,7 @@ impl Pet {
         if self.climbing() {
             if self.signal_pending()
                 || self.typing()
-                || (self.music_playing && is_music(&self.settings.music))
+                || self.hears_music()
                 || (self.settings.sleep && self.now >= self.awake_until && inactive_for_a_minute())
             {
                 self.cancel_climb();
@@ -580,7 +594,7 @@ impl Pet {
             return false;
         }
 
-        let music = if self.music_playing {
+        let music = if self.music_playing && !self.quiet() {
             MUSIC_ACTIONS
                 .iter()
                 .copied()
@@ -631,6 +645,8 @@ impl Pet {
             self.play("IDLE", 0, 0);
         } else if self.fetch.is_some() {
             return false;
+        } else if self.quiet() {
+            // Nothing idle, only the calm loop and the rest above.
         } else if self.laptop_doze() || self.sample_cursor_attention() || self.idle_detail() {
             return true;
         } else if decision_due && self.watching_since().is_none() {
@@ -726,11 +742,6 @@ impl Pet {
         false
     }
 
-    pub(crate) fn toggle_mood(&mut self) {
-        self.settings.mood = !self.settings.mood;
-        self.behavior.mood = Mood::default();
-    }
-
     fn mood_event(&mut self, event: Event) {
         self.behavior
             .mood
@@ -757,14 +768,6 @@ impl Pet {
         self.behavior.gestures.reset();
     }
 
-    pub(crate) fn toggle_cursor_awareness(&mut self) {
-        self.settings.cursor_awareness = !self.settings.cursor_awareness;
-        self.reset_cursor_tracking();
-        if !self.settings.cursor_awareness && self.behavior.cursor_reaction {
-            self.play("IDLE", 0, 0);
-        }
-    }
-
     /// Whether he is doing something of his own accord that a close pointer cuts short.
     fn ambient_activity(&self) -> bool {
         self.behavior.ambient || self.edge_jump && self.action == "EDGE" || self.approaching_climb()
@@ -773,6 +776,7 @@ impl Pet {
     /// Whether the pointer is sampled.
     fn cursor_eligible(&self) -> bool {
         self.settings.cursor_awareness
+            && !self.quiet()
             && (matches!(
                 self.action,
                 "IDLE"
@@ -986,6 +990,7 @@ impl Pet {
         if repeat
             || self.hidden
             || !self.settings.typing
+            || self.quiet()
             || self.locked
             || self.now < self.behavior.ignore_keys_until
         {
@@ -1017,6 +1022,7 @@ impl Pet {
 
     fn typing(&self) -> bool {
         self.settings.typing
+            && !self.quiet()
             && self.behavior.burst >= 10
             && self.behavior.last_key.is_some_and(|last| {
                 last - self.behavior.burst_start >= 250 && self.now - last < 3000
@@ -1718,15 +1724,16 @@ fn disabled_awareness_clears_dwell_and_stops_its_reaction() {
     let mut pet = cursor_test_pet();
     let pt = POINT { x: -1000, y: -70 };
     assert!(!pet.observe_cursor(Some(pt)));
-    pet.toggle_cursor_awareness();
+    pet.settings.cursor_awareness = false;
+    pet.reset_cursor_tracking();
     pet.now = 300;
     assert!(!pet.observe_cursor(Some(pt)));
     assert_eq!(pet.action, "IDLE");
-    pet.toggle_cursor_awareness();
+    pet.settings.cursor_awareness = true;
     assert!(!pet.observe_cursor(Some(pt)));
     pet.now += 300;
     assert!(pet.observe_cursor(Some(pt)));
-    pet.toggle_cursor_awareness();
+    pet.start_quiet(crate::quiet::Length::Open);
     assert_eq!(pet.action, "IDLE");
 }
 
@@ -1757,7 +1764,7 @@ fn mood_credits_completed_pats_and_play_only_while_enabled() {
     assert!(likes_company(&pet));
     pet.completed_play();
     assert!(pet.behavior.mood.energetic());
-    pet.toggle_mood();
+    pet.settings.mood = false;
     pet.completed_play();
     assert!(!likes_company(&pet) && !pet.behavior.mood.energetic());
 }
@@ -1897,11 +1904,12 @@ mod reaction_tests {
         look(&mut pet, 0.0, 1.0);
         assert_eq!(pet.drawn_frame(), pet.clips["GAZE_DOWN"].0);
 
-        pet.toggle_cursor_awareness();
+        pet.settings.cursor_awareness = false;
+        pet.reset_cursor_tracking();
         assert_eq!(pet.drawn_frame(), pet.frame);
         assert!(!look(&mut pet, -1.0, 0.0));
         assert_eq!(pet.drawn_frame(), pet.frame);
-        pet.toggle_cursor_awareness();
+        pet.settings.cursor_awareness = true;
 
         annoy(&mut pet);
         look(&mut pet, -1.0, 0.0);
@@ -1936,14 +1944,10 @@ mod reaction_tests {
         pet.now += 10_000;
         pet.play("IDLE", 0, 0);
         assert!(rush(&mut pet));
-        pet.toggle_cursor_awareness();
+        pet.start_quiet(crate::quiet::Length::Open);
         assert_eq!(pet.action, "IDLE");
         assert!(!rush(&mut pet));
-        // A preview belongs to the menu, not to the setting.
-        pet.react("DUCK");
-        pet.toggle_cursor_awareness();
-        assert_eq!(pet.action, "DUCK");
-        finish(&mut pet);
+        pet.end_quiet();
 
         // Petting is not a rush, and a press forgets the approach.
         pet.now += 10_000;
@@ -2806,7 +2810,7 @@ mod reaction_tests {
             annoy(&mut pet);
             unmoved(pet, near);
             let mut pet = standing();
-            pet.toggle_cursor_awareness();
+            pet.settings.cursor_awareness = false;
             unmoved(pet, near);
         }
     }
@@ -2948,7 +2952,11 @@ mod reaction_tests {
         assert_eq!((pet.action, pet.drawn_frame()), ("PERCH", pet.frame));
 
         type Block = fn(&mut Pet);
-        let blocks: [Block; 3] = [annoy, Pet::toggle_cursor_awareness, |p| p.locked = true];
+        let blocks: [Block; 3] = [
+            annoy,
+            |p| p.start_quiet(crate::quiet::Length::Open),
+            |p| p.locked = true,
+        ];
         for block in blocks {
             let mut pet = perched_pet();
             let near = around_visor(&pet, -1.0, 0.0);
@@ -3156,7 +3164,7 @@ mod reaction_tests {
             assert_eq!((pet.action, pet.facing), ("PERCH", facing));
             pet.now += 10_000;
             pet.play("PERCH", 0, 0);
-            pet.toggle_cursor_awareness();
+            pet.settings.cursor_awareness = false;
             assert!(!rush(&mut pet));
         }
     }
@@ -3656,7 +3664,7 @@ mod reaction_tests {
         annoy(&mut pet);
         loops(pet, -1);
         let mut pet = standing();
-        pet.toggle_cursor_awareness();
+        pet.settings.cursor_awareness = false;
         loops(pet, 1);
         let mut pet = standing();
         pet.locked = true;
