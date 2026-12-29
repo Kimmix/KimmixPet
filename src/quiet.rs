@@ -35,7 +35,7 @@ impl Pet {
     /// Minutes left of a timed quiet, rounded up.
     pub(crate) fn quiet_minutes_left(&self) -> Option<i64> {
         (!self.settings.quiet && self.quiet())
-            .then(|| (self.quiet_timer.until - self.now + 59_999) / 60_000)
+            .then_some((self.quiet_timer.until - self.now + 59_999) / 60_000)
     }
 
     /// Typing is only listened for when he may answer it.
