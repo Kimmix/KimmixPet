@@ -81,6 +81,7 @@ impl Pet {
     /// a nap, a fall or anything the user started, which calms down by itself.
     fn calm_down(&mut self) {
         let signalled = self.signal_showing() == Some(self.action);
+        self.cancel_hidden_companion();
         self.stop_fetch();
         self.signals = Default::default();
         self.reset_keys();

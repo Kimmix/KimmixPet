@@ -42,6 +42,8 @@ fn a_nudged_walk_avoids_a_close_edge() {
 
 /// How long after a hard landing he will not jump to windows by himself.
 const HARD_LANDING_REST_MS: i64 = 30 * 60_000;
+const FAST_THROW_SPEED: f64 = 1650.0;
+const FAKE_DEATH_COOLDOWN_MS: i64 = 60_000;
 
 #[derive(Default)]
 pub struct Physics {
@@ -51,6 +53,8 @@ pub struct Physics {
     sleepy: bool,
     bounced: bool,
     hard: bool,
+    fast_throw: bool,
+    fake_death_ready_at: i64,
     /// When the rest after a hard landing ends. Not saved.
     jump_rest_until: i64,
     /// Where he sat, during the cartoon pause in mid-air after his window has gone.
@@ -203,7 +207,7 @@ impl Pet {
     pub fn toggle_gravity(&mut self) {
         self.settings.gravity = !self.settings.gravity;
         if !self.physics_enabled() && (self.flying || self.edge_jump) {
-            self.flying = false;
+            self.stop_flight();
             self.react("IDLE");
         }
         if !self.physics_enabled() && self.perched() && self.action == "WALK" {
@@ -327,7 +331,7 @@ impl Pet {
         self.physics.exposed = false;
         self.physics.covered_since = None;
         self.physics.cover_due = 0;
-        self.flying = false;
+        self.stop_flight();
         if !dropping || !self.physics_enabled() {
             self.locked = false;
         }
@@ -612,6 +616,16 @@ impl Pet {
         self.launch_toward(vx, vy, sleepy, null_mut(), null_mut());
     }
 
+    pub(crate) fn launch_from_release(&mut self, vx: f64, vy: f64) {
+        self.launch(vx, vy, false);
+        self.physics.fast_throw = vx.hypot(vy) >= FAST_THROW_SPEED;
+    }
+
+    pub(crate) fn stop_flight(&mut self) {
+        self.flying = false;
+        self.physics.fast_throw = false;
+    }
+
     fn launch_toward(&mut self, vx: f64, vy: f64, sleepy: bool, skip: HWND, target: HWND) {
         if self.locked
             && !matches!(
@@ -628,6 +642,7 @@ impl Pet {
         self.physics.sleepy = sleepy;
         self.physics.bounced = false;
         self.physics.hard = false;
+        self.physics.fast_throw = false;
         self.physics.vx = vx;
         self.physics.vy = if target.is_null() {
             vy.min(self.terminal())
@@ -771,6 +786,8 @@ impl Pet {
                 continue;
             }
             self.y = top - foot;
+            // A ledge bounce ends eligibility even if he rolls off to the floor.
+            self.physics.fast_throw &= id.is_null();
             let planned = !id.is_null() && id == self.physics.jump_target;
             self.physics.hard |= !planned
                 && (self.y - self.physics.apex >= (height * 0.42).min(480.0)
@@ -791,7 +808,8 @@ impl Pet {
                 self.y += 0.01;
                 continue;
             }
-            self.flying = false;
+            let fast_throw = self.physics.fast_throw;
+            self.stop_flight();
             if self.physics.hard {
                 self.hard_landing_mood();
                 self.physics.jump_rest_until = self.now + HARD_LANDING_REST_MS;
@@ -802,9 +820,14 @@ impl Pet {
                 self.play("STARTLE", 0, 0);
             } else if self.physics.hard && self.settings.hard_landing && !self.locked {
                 self.suppress_keys();
-                // Timed to the dizzy orbit, so that getting up does not jump.
-                self.play("SIT_D", behavior::HARD_FLOP_MS, 3);
-                self.remember_hard_landing();
+                if fast_throw && self.now >= self.physics.fake_death_ready_at && !self.quiet() {
+                    self.physics.fake_death_ready_at = self.now + FAKE_DEATH_COOLDOWN_MS;
+                    self.play("FAKE_DEATH", 0, 0);
+                } else {
+                    // Timed to the dizzy orbit, so that getting up does not jump.
+                    self.play("SIT_D", behavior::HARD_FLOP_MS, 3);
+                    self.remember_hard_landing();
+                }
             } else {
                 self.play("PICKUP", 0, 21);
             }
@@ -1543,5 +1566,113 @@ impl Pet {
             .platforms
             .retain(|(id, _)| *id == upper || *id == lower);
         self.physics.scan_due = i64::MAX;
+    }
+}
+
+#[cfg(test)]
+mod throw_tests {
+    use super::*;
+
+    fn high_flight(pet: &mut Pet) {
+        pet.x = 200.0;
+        pet.y = f64::from(pet.bounds.top);
+    }
+
+    fn scene() -> Pet {
+        let mut pet = Pet::new();
+        pet.test = true;
+        pet.bounds = RECT {
+            left: 0,
+            top: 0,
+            right: 3000,
+            bottom: 900,
+        };
+        pet.settings.size = 2.0;
+        pet.settings.platforms = false;
+        high_flight(&mut pet);
+        pet
+    }
+
+    #[test]
+    fn fake_death_waits_for_a_fast_throws_final_hard_landing() {
+        let mut pet = scene();
+        pet.launch_from_release(1650.0, 0.0);
+        for _ in 0..200 {
+            pet.fly(8);
+            if pet.physics.bounced {
+                break;
+            }
+        }
+        assert!(pet.physics.bounced && pet.flying);
+        assert_ne!(pet.action, "FAKE_DEATH");
+        assert_eq!(pet.physics.fake_death_ready_at, 0);
+        pet.fly(3000);
+        assert!(!pet.flying && pet.landing && !pet.physics.fast_throw);
+        assert_eq!(pet.y, pet.floor_y());
+        assert_eq!(pet.action, "FAKE_DEATH");
+        assert_eq!(pet.physics.jump_rest_until, pet.now + HARD_LANDING_REST_MS);
+
+        let mut pet = scene();
+        pet.launch_from_release(1649.0, 0.0);
+        pet.fly(3000);
+        assert_eq!(pet.action, "SIT_D");
+
+        let mut pet = scene();
+        pet.y = pet.floor_y() - 1.0;
+        pet.launch_from_release(1650.0, 0.0);
+        pet.fly(3000);
+        assert_eq!(pet.action, "PICKUP");
+    }
+
+    #[test]
+    fn fake_death_can_play_again_sixty_seconds_after_impact() {
+        let mut pet = scene();
+        pet.settings.bounce = false;
+        for (landed_at, expected) in [
+            (2000, "FAKE_DEATH"),
+            (61_999, "SIT_D"),
+            (62_000, "FAKE_DEATH"),
+        ] {
+            high_flight(&mut pet);
+            pet.now = landed_at;
+            pet.launch_from_release(1000.0, 1400.0);
+            pet.fly(3000);
+            assert_eq!(pet.action, expected, "landing at {landed_at} ms");
+        }
+    }
+
+    #[test]
+    fn fake_death_respects_quiet_hard_landing_preferences_and_held_poses() {
+        let mut pet = scene();
+        pet.settings.quiet = true;
+        pet.launch_from_release(1650.0, 0.0);
+        pet.fly(3000);
+        assert_eq!(pet.action, "SIT_D");
+
+        pet.settings.quiet = false;
+        pet.settings.hard_landing = false;
+        high_flight(&mut pet);
+        pet.launch_from_release(1650.0, 0.0);
+        pet.fly(3000);
+        assert_eq!(pet.action, "PICKUP");
+
+        pet.settings.hard_landing = true;
+        high_flight(&mut pet);
+        pet.launch_from_release(1650.0, 0.0);
+        pet.hold_after_fall("LAPTOP");
+        pet.fly(3000);
+        assert_eq!(pet.action, "PICKUP");
+        assert_eq!(pet.return_pose, "LAPTOP");
+        assert_eq!(pet.physics.fake_death_ready_at, 0);
+    }
+
+    #[test]
+    fn an_unrelated_launch_cannot_inherit_a_fast_release() {
+        let mut pet = scene();
+        pet.launch_from_release(1650.0, 0.0);
+        pet.launch(0.0, 0.0, false);
+        pet.fly(3000);
+        assert_eq!(pet.action, "SIT_D");
+        assert_eq!(pet.physics.fake_death_ready_at, 0);
     }
 }

@@ -264,7 +264,20 @@ impl Renderer {
     }
 
     pub unsafe fn draw(&mut self, p: &Pet) -> Result<(), String> {
-        let pos = (p.x.round_ties_even() as i32, p.y.round_ties_even() as i32);
+        let mut pos = (p.x.round_ties_even() as i32, p.y.round_ties_even() as i32);
+        // Hidden artwork ends at row 58, while the window ledge sits at row 60.
+        if p.action.starts_with("HIDE_") {
+            let step = p.frame - p.clips[p.action].0;
+            let clipped = match p.action {
+                "HIDE_DOWN" => step >= 3,
+                "HIDE_FOUND" => step < 4,
+                "HIDE_PEEK" => step < 8,
+                _ => true,
+            };
+            if clipped {
+                pos.1 += p.scaled(60) - p.scaled(58);
+            }
+        }
         let meter = p.action == "MUSIC_DJ" && p.settings.dj_meter;
         let frame = p.drawn_frame();
         let mut scratch;

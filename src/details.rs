@@ -22,7 +22,7 @@ pub fn is_detail(action: &str) -> bool {
 }
 
 /// The clips that are also drawn seated, each with its version for a window.
-const SEATED: [(&str, &str); 11] = [
+const SEATED: [(&str, &str); 14] = [
     ("GAZE_LEFT", "PERCH_GAZE_LEFT"),
     ("GAZE_RIGHT", "PERCH_GAZE_RIGHT"),
     ("GAZE_UP", "PERCH_GAZE_UP"),
@@ -34,6 +34,9 @@ const SEATED: [(&str, &str); 11] = [
     ("DIZZY", "PERCH_DIZZY"),
     ("EMBARRASSED", "PERCH_EMBARRASSED"),
     ("GLITCH", "PERCH_GLITCH"),
+    ("BOOP", "PERCH_BOOP"),
+    ("USB_IN", "PERCH_USB_IN"),
+    ("USB_OUT", "PERCH_USB_OUT"),
 ];
 
 /// What to play for a clip while he is on a window.
@@ -47,7 +50,10 @@ pub fn seated_clip(action: &'static str) -> &'static str {
 /// One-shots on the seated pose, which need a window under him. The seated pat is
 /// not one, as the standing pat is not.
 pub fn is_seated_one_shot(action: &str) -> bool {
-    action != "PERCH_PAT" && SEATED.iter().any(|pair| pair.1 == action)
+    matches!(
+        action,
+        "HIDE_DOWN" | "HIDE_EARS" | "HIDE_FOUND" | "HIDE_PEEK"
+    ) || action != "PERCH_PAT" && SEATED.iter().any(|pair| pair.1 == action)
 }
 
 /// One-shots on the standing or seated pose, which give way to anything else.
@@ -64,6 +70,10 @@ pub fn is_standing_one_shot(action: &str) -> bool {
                 | "DIZZY"
                 | "WAG"
                 | "EMBARRASSED"
+                | "BOOP"
+                | "HIGH_FIVE"
+                | "USB_IN"
+                | "USB_OUT"
         )
 }
 

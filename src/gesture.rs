@@ -10,6 +10,44 @@ const CIRCLE_MS: i64 = 6_000;
 const STALL_MS: i64 = 600;
 const DEGREE: f64 = PI / 180.0;
 
+/// A still hover is spent after it succeeds, until the pointer leaves its target.
+#[derive(Default)]
+pub(crate) struct Hover {
+    start: Option<(i64, (f64, f64))>,
+    last: i64,
+    spent: bool,
+}
+
+impl Hover {
+    pub fn reset(&mut self) {
+        self.start = None;
+    }
+
+    pub fn sample(&mut self, now: i64, point: Option<(f64, f64)>, dwell: i64) -> bool {
+        let Some(point) = point else {
+            *self = Self::default();
+            return false;
+        };
+        if self.spent {
+            return false;
+        }
+        if now - self.last > GAP_MS
+            || self
+                .start
+                .is_none_or(|(_, anchor)| (point.0 - anchor.0).hypot(point.1 - anchor.1) > 1.5)
+        {
+            self.start = Some((now, point));
+        }
+        self.last = now;
+        self.start.is_some_and(|(start, _)| now - start >= dwell)
+    }
+
+    pub fn spend(&mut self) {
+        self.spent = true;
+        self.reset();
+    }
+}
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Gesture {
     Duck,

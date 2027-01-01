@@ -21,6 +21,18 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 
 The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An invalid value falls back to its default and the rest are kept. An unreadable file is copied to `settings.invalid.json`. Switches from versions before 0.10.0 that no longer exist are ignored. Restarting releases a held pose. Diagnostics and benchmarks leave preferences unchanged.
 
+### New in 0.11.0
+
+Hold **Shift**, right-click Kimmix and open **Animations → Companion** to try the new reactions. For hide and seek, use **Sit on a window** first. The high-five is available only while standing.
+
+- **Nose boop** — Rest the pointer on the tip of his visor for 0.6 seconds, standing or seated. Move it away before trying again. Clicks still jump and double-clicks still flop.
+- **Paw high-five** — Hold the pointer just above and in front of his visor for 0.8 seconds. He hops up to tap it.
+- **Play dead** — A fast throw followed by a hard floor landing can make him play dead. Watch for the peek. He can do this once a minute.
+- **USB** — He perks up when a USB device connects and looks puzzled when one disconnects. He ignores rapid repeats. Kimmix uses the event direction without reading device names, serial numbers or files.
+- **Cursor stealing** — Occasionally he grabs a pixel copy of your pointer and runs away with it. The real pointer remains usable.
+- **Hide and seek** — When his ears are all you can see above a window, hover over them briefly to find him. He peeks out on his own after 12 seconds.
+- **RAM fishing** — While idle on the desktop floor, he occasionally casts a line and reels in green RAM, RGB RAM, a CPU, a tangled cable or rare golden RAM.
+
 ## Companion behavior
 
 Kimmix is meant to be discovered, so his behaviors have no switches. **This section gives them away.**
@@ -109,7 +121,7 @@ To set up the hooks by hand instead, register one command hook for each of `User
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet.exe** with all 666 frames, 62 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 949 frames, 87 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1

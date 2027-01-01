@@ -4,7 +4,20 @@ use quiet::Length;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
 type Entries = &'static [(&'static str, &'static str)];
 /// Every previewable clip, in groups. A clip's id is `ANIMATION` plus its place.
-const ANIMATIONS: [(&str, Entries); 7] = [
+const ANIMATIONS: [(&str, Entries); 8] = [
+    (
+        "Companion",
+        &[
+            ("BOOP", "Nose boop"),
+            ("HIGH_FIVE", "Paw high-five"),
+            ("FAKE_DEATH", "Play dead"),
+            ("USB_IN", "USB connected"),
+            ("USB_OUT", "USB disconnected"),
+            ("STEAL_POUNCE", "Cursor stealing"),
+            ("HIDE_DOWN", "Hide and seek"),
+            ("FISH_CAST", "RAM fishing"),
+        ],
+    ),
     (
         "Resting",
         &[
@@ -90,6 +103,16 @@ const MUSIC: [(&str, &str); 3] = [
 ];
 fn animations() -> impl Iterator<Item = (&'static str, &'static str)> {
     ANIMATIONS.iter().flat_map(|group| group.1).copied()
+}
+
+fn preview_entry(action: &'static str) -> &'static str {
+    match action {
+        "PERCH" => "IDLE",
+        s if s.starts_with("FISH_") => "FISH_CAST",
+        s if s.starts_with("STEAL_") => "STEAL_POUNCE",
+        s if s.starts_with("HIDE_") => "HIDE_DOWN",
+        other => other,
+    }
 }
 
 mod id {
@@ -207,7 +230,7 @@ impl Pet {
         self.stop_fetch();
         self.clear_climb();
         self.reset_cursor_tracking();
-        self.flying = false;
+        self.stop_flight();
         self.detach(false);
         let pt = cursor();
         self.dpi = self.display_factor(pt.x, pt.y);
@@ -240,7 +263,7 @@ impl Pet {
         } else {
             self.action
         };
-        let shown = if shown == "PERCH" { "IDLE" } else { shown };
+        let shown = preview_entry(shown);
         animations()
             .find(|clip| clip.0 == shown)
             .map_or("pose", |clip| clip.1)
@@ -354,18 +377,35 @@ impl Pet {
         for (group, clips) in ANIMATIONS {
             let group = sub(menu, group);
             for &(tag, label) in clips {
-                // Those are only drawn sitting on a window.
-                if tag.starts_with("PERCH_") && !self.perched() {
+                if !self.preview_available(tag) {
                     item(group, 0, label, false);
                 } else {
-                    radio(group, id, label, self.locked && self.action == tag);
+                    radio(
+                        group,
+                        id,
+                        label,
+                        self.locked && preview_entry(self.action) == tag,
+                    );
                 }
                 id += 1;
             }
         }
     }
+    fn preview_available(&self, tag: &str) -> bool {
+        match tag {
+            "HIDE_DOWN" => self.perched() && !self.adrift(),
+            "HIGH_FIVE" | "FAKE_DEATH" | "STEAL_POUNCE" | "FISH_CAST" => {
+                !self.perched() && !self.flying
+            }
+            _ => !tag.starts_with("PERCH_") || self.perched() && !self.adrift(),
+        }
+    }
+
     /// Shows a clip chosen from the menu, held or once through.
     fn preview(&mut self, tag: &'static str) {
+        if !self.preview_available(tag) || self.preview_companion(tag) {
+            return;
+        }
         match tag {
             "IDLE" | "WALK" | "SIT" | "LURK" | "BOX" | "LAPTOP" | "SIT_D" => self.hold(tag),
             _ if behavior::is_music(tag) || behavior::is_agent_activity(tag) => self.hold(tag),
@@ -382,15 +422,13 @@ impl Pet {
                     "GAZE_RIGHT" if self.facing < 0 => "GAZE_LEFT",
                     action => action,
                 };
-                // Seated ones need a window, and do not restart a real fall.
-                if !action.starts_with("PERCH_") || self.perched() && !self.adrift() {
-                    self.react(action);
-                }
+                self.react(action);
             }
             _ => (),
         }
     }
     fn hold(&mut self, tag: &'static str) {
+        self.cancel_companion_preview();
         if self.flying {
             self.hold_after_fall(tag)
         } else {
@@ -781,11 +819,7 @@ fn every_clip_is_reachable_from_exactly_one_entry() {
         // A seated version is what its standing entry shows on a window.
         let reached = listed
             .iter()
-            .filter(|&&entry| {
-                entry == tag
-                    || details::seated_clip(entry) == tag
-                    || entry == "IDLE" && tag == "PERCH"
-            })
+            .filter(|&&entry| entry == preview_entry(tag) || details::seated_clip(entry) == tag)
             .count();
         assert_eq!(reached, 1, "{tag}");
     }
@@ -804,9 +838,34 @@ fn every_clip_is_reachable_from_exactly_one_entry() {
         let grayed = groups.iter().flat_map(|g| &g.sub).filter(|e| e.grayed);
         assert_eq!(
             grayed.count(),
-            if seated { 0 } else { SEATED_PREVIEWS.len() }
+            if seated { 4 } else { SEATED_PREVIEWS.len() + 1 }
         );
     }
+}
+
+#[test]
+fn companion_previews_respect_the_current_pose() {
+    let mut p = Pet::new();
+    p.test = true;
+    p.y = p.floor_y();
+    p.play("IDLE", 0, 0);
+    p.preview("HIDE_DOWN");
+    assert_eq!(p.action, "IDLE");
+    for tag in ["FISH_CAST", "STEAL_POUNCE"] {
+        p.preview(tag);
+        assert_eq!(p.action, tag);
+        p.preview("BOX");
+        assert!(p.locked && p.action == "BOX");
+        p.react("IDLE");
+    }
+    p.sit_for_test();
+    for tag in ["HIGH_FIVE", "FAKE_DEATH", "STEAL_POUNCE", "FISH_CAST"] {
+        assert!(!p.preview_available(tag));
+        p.preview(tag);
+        assert!(p.perched() && p.action == "PERCH");
+    }
+    p.preview("HIDE_DOWN");
+    assert_eq!(p.action, "HIDE_DOWN");
 }
 
 #[test]
@@ -828,6 +887,11 @@ fn reaction_previews_play_once_without_follow_ups() {
             "LAPTOP_DOZE",
             "EMBARRASSED",
             "GLITCH",
+            "BOOP",
+            "HIGH_FIVE",
+            "FAKE_DEATH",
+            "USB_IN",
+            "USB_OUT",
         ]
         .into_iter()
         .chain(SEATED_PREVIEWS)
@@ -906,6 +970,9 @@ fn reaction_previews_on_a_window_stay_seated() {
     let mut p = Pet::new();
     p.test = true;
     for (tag, shown) in [
+        ("BOOP", "PERCH_BOOP"),
+        ("USB_IN", "PERCH_USB_IN"),
+        ("USB_OUT", "PERCH_USB_OUT"),
         ("DUCK", "PERCH_DUCK"),
         ("DIZZY", "PERCH_DIZZY"),
         ("EMBARRASSED", "PERCH_EMBARRASSED"),

@@ -1,5 +1,11 @@
 # KimmixPet companion behavior plan
 
+See the [feature roadmap](ROADMAP.md) for new ideas and suggested priorities.
+
+## Companion update · v0.11.0
+
+The approved sprite set adds 283 frames across 25 tags, bringing the master to 949 frames and 87 tags. The [seven interactions](README.md#new-in-0110) share the **Animations → Companion** menu. Boops and USB reactions have seated variants. High-five is standing-only and uses the short-arm hopping pose. Cursor stealing uses the revised lunge and carry poses. The older version notes below describe their respective releases.
+
 **Status** — C1, M1, D1, T1 and W1 are implemented in v0.6.0. The eight v0.7.0 reactions below ship in v0.7.0. Watching the pointer, the window jump rest and the dizzy loop ship in v0.7.1. The wide surprised eye ships in v0.7.2. Looking at the pointer from a window and getting up when nudged ship in v0.8.0. Seated petting, the tail wag and the ear twitch ship in v0.8.1. The last four seated reactions ship in v0.8.2. The pause in the air when his window goes away ships in v0.8.3. Balancing on a moving window and slipping off ship in v0.9.0. The shorter menu and Quiet mode ship in v0.10.0. Older sections below still name switches that v0.10.0 removed. Gesture tuning still needs playtesting. Paths are relative to KimmixPet.
 
 ## Recommended v0.7.0 scope

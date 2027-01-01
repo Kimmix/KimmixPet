@@ -385,7 +385,7 @@ impl Pet {
     fn check_landing_transition(&mut self, name: &str) {
         if !self.landing
             || name == "PICKUP"
-            || (!self.locked && matches!(name, "SIT_D" | "STAND_D" | "STARTLE"))
+            || (!self.locked && matches!(name, "SIT_D" | "STAND_D" | "STARTLE" | "FAKE_DEATH"))
         {
             return;
         }

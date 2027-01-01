@@ -2,9 +2,11 @@ use super::*;
 use std::cell::Cell;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::{
     Win32::{
+        Devices::Usb::GUID_DEVINTERFACE_USB_DEVICE,
         Foundation::*,
         Graphics::Dwm::DwmGetWindowAttribute,
         System::{
@@ -38,6 +40,8 @@ type Scene = (*mut Pet, *mut render::Renderer, Instant);
 thread_local! {
     // Set only while a menu is open, and taken while a frame is being made.
     static MENU_SCENE: Cell<Option<Scene>> = const { Cell::new(None) };
+    static USB_PENDING: Cell<Option<bool>> = const { Cell::new(None) };
+    static USB_RECENT: Cell<[Option<Instant>; 2]> = const { Cell::new([None; 2]) };
 }
 
 /// Runs a modal loop during which `proc` may animate the scene from timer 1.
@@ -61,6 +65,59 @@ unsafe fn menu_timer(h: HWND) {
     SetTimer(h, 1, pet.delay(), None);
     MENU_SCENE.set(Some(scene));
 }
+
+fn usb_filter() -> DEV_BROADCAST_DEVICEINTERFACE_W {
+    DEV_BROADCAST_DEVICEINTERFACE_W {
+        dbcc_size: size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+        dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE,
+        dbcc_classguid: GUID_DEVINTERFACE_USB_DEVICE,
+        ..Default::default()
+    }
+}
+
+unsafe fn register_usb(h: HWND) -> HDEVNOTIFY {
+    let filter = usb_filter();
+    RegisterDeviceNotificationW(h, (&raw const filter).cast(), DEVICE_NOTIFY_WINDOW_HANDLE)
+}
+
+// Windows owns the event buffer for the duration of the window procedure.
+unsafe fn usb_change(event: usize, payload: isize) -> Option<bool> {
+    let connected = match u32::try_from(event).ok()? {
+        DBT_DEVICEARRIVAL => true,
+        DBT_DEVICEREMOVECOMPLETE => false,
+        _ => return None,
+    };
+    let header = payload as *const DEV_BROADCAST_HDR;
+    if header.is_null() || !header.is_aligned() {
+        return None;
+    }
+    let size = (&raw const (*header).dbch_size).read() as usize;
+    if size < std::mem::offset_of!(DEV_BROADCAST_DEVICEINTERFACE_W, dbcc_name)
+        || (&raw const (*header).dbch_devicetype).read() != DBT_DEVTYP_DEVICEINTERFACE
+    {
+        return None;
+    }
+    let interface = header.cast::<DEV_BROADCAST_DEVICEINTERFACE_W>();
+    let guid = (&raw const (*interface).dbcc_classguid).read();
+    let usb = GUID_DEVINTERFACE_USB_DEVICE;
+    (guid.data1 == usb.data1
+        && guid.data2 == usb.data2
+        && guid.data3 == usb.data3
+        && guid.data4 == usb.data4)
+        .then_some(connected)
+}
+
+fn queue_usb_change(connected: bool, now: Instant) {
+    let mut recent = USB_RECENT.get();
+    let last = &mut recent[usize::from(connected)];
+    if last.is_some_and(|last| now.duration_since(last) < Duration::from_secs(1)) {
+        return;
+    }
+    *last = Some(now);
+    USB_RECENT.set(recent);
+    USB_PENDING.set(Some(connected));
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         SHELL_EVENT => {
@@ -82,6 +139,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         signal::AGENT_MESSAGE => {
             signal::receive_agent(w, l);
             0
+        }
+        WM_DEVICECHANGE => {
+            if let Some(connected) = usb_change(w, l) {
+                queue_usb_change(connected, Instant::now());
+                return 1;
+            }
+            DefWindowProcW(h, m, w, l)
         }
         // The main loop takes its own timers, so these arrive from a menu's loop.
         WM_TIMER => {
@@ -188,6 +252,41 @@ fn menu_theme_calls_resolve_and_repeat() {
     assert!(menu_theme().is_some());
     match_menu_theme();
     match_menu_theme();
+}
+
+#[test]
+fn usb_change_checks_event_type_size_and_interface_class() {
+    let mut device = usb_filter();
+    let arrival = DBT_DEVICEARRIVAL as usize;
+    let remove = DBT_DEVICEREMOVECOMPLETE as usize;
+    let check = |event, packet: &DEV_BROADCAST_DEVICEINTERFACE_W| unsafe {
+        usb_change(event, std::ptr::from_ref(packet) as isize)
+    };
+    assert_eq!(check(arrival, &device), Some(true));
+    assert_eq!(check(remove, &device), Some(false));
+    assert_eq!(check(DBT_DEVICEQUERYREMOVE as usize, &device), None);
+    assert_eq!(unsafe { usb_change(arrival, 0) }, None);
+    device.dbcc_size = size_of::<DEV_BROADCAST_HDR>() as u32;
+    assert_eq!(check(arrival, &device), None);
+    device.dbcc_size = size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32;
+    device.dbcc_devicetype = DBT_DEVTYP_VOLUME;
+    assert_eq!(check(arrival, &device), None);
+    device.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+    device.dbcc_classguid = Default::default();
+    assert_eq!(check(arrival, &device), None);
+}
+
+#[test]
+fn usb_changes_coalesce_each_direction_for_one_second() {
+    let now = Instant::now();
+    queue_usb_change(true, now);
+    assert_eq!(USB_PENDING.take(), Some(true));
+    queue_usb_change(false, now + Duration::from_millis(200));
+    assert_eq!(USB_PENDING.take(), Some(false));
+    queue_usb_change(true, now + Duration::from_millis(999));
+    assert_eq!(USB_PENDING.take(), None);
+    queue_usb_change(true, now + Duration::from_secs(1));
+    assert_eq!(USB_PENDING.take(), Some(true));
 }
 
 pub unsafe fn tray(h: HWND, op: u32, tip: &str) {
@@ -326,8 +425,10 @@ impl Pet {
         if !change {
             return;
         }
+        USB_PENDING.set(None);
         self.hidden = scan.found;
         if self.hidden {
+            self.cancel_hidden_companion();
             self.reset_cursor_tracking();
             self.stop_fetch();
             self.cancel_climb();
@@ -347,6 +448,7 @@ impl Pet {
     }
     /// Advances everything by one timer tick.
     fn step(&mut self) {
+        let usb = USB_PENDING.take();
         // Signals of a quiet time are dropped even while he is hidden.
         if self.quiet() {
             self.read_signals();
@@ -358,6 +460,9 @@ impl Pet {
             self.read_signals();
         }
         self.update_audio();
+        if let Some(connected) = usb {
+            self.usb_event(connected);
+        }
         self.tick();
         // Quiet mode can end with no menu open.
         if !self.audit && !self.test {
@@ -482,6 +587,7 @@ impl Pet {
                                 && (m == WM_RBUTTONUP || msg.lParam as u32 == WM_RBUTTONUP) =>
                         {
                             menu::open(&raw mut *self, &raw mut *renderer, start);
+                            USB_PENDING.set(None);
                             if self.quit || CLOSING.load(Ordering::Relaxed) {
                                 return Ok(());
                             }
@@ -583,12 +689,37 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
         } else if has("--test-drop") {
             p.visible_drop(&mut renderer, has("--soft"), has("--seat"))
         } else {
+            let notification = register_usb(h);
+            if notification.is_null() || UnregisterDeviceNotification(notification) == 0 {
+                return Err(format!(
+                    "USB notifications: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let event = usb_filter();
+            for (code, connected) in [(DBT_DEVICEARRIVAL, true), (DBT_DEVICEREMOVECOMPLETE, false)]
+            {
+                SendMessageW(
+                    h,
+                    WM_DEVICECHANGE,
+                    code as usize,
+                    (&raw const event) as isize,
+                );
+                if USB_PENDING.take() != Some(connected) {
+                    return Err("USB window message".into());
+                }
+            }
             renderer.check_frames(&mut p)?;
             p.check()
         }
     } else {
         ShowWindow(h, SW_SHOWNOACTIVATE);
-        p.run_loop(&mut renderer, start)
+        let notification = if audit { null_mut() } else { register_usb(h) };
+        let result = p.run_loop(&mut renderer, start);
+        if !notification.is_null() {
+            UnregisterDeviceNotification(notification);
+        }
+        result
     };
     if !test && !audit {
         p.save();

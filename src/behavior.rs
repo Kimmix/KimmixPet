@@ -16,6 +16,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, GetLastInputInfo, LASTINPUTINFO,
 };
 
+#[path = "companion.rs"]
+mod companion;
+
 pub(crate) const IDLE_ACTIONS: [&str; 3] = ["CURIOUS", "SNEEZE", "REBOOT"];
 const MUSIC_ACTIONS: [&str; 3] = ["MUSIC_DJ", "MUSIC_CHILL", "MUSIC_DANCE"];
 
@@ -53,6 +56,7 @@ struct Nudge {
 pub struct Behavior {
     awareness: Awareness,
     gestures: Gestures,
+    companion: companion::Companion,
     cursor_reaction: bool,
     /// An idle decision chose what he is playing, so a close pointer may cut it short.
     ambient: bool,
@@ -114,6 +118,7 @@ impl Pet {
     }
 
     pub fn play(&mut self, mut action: &'static str, duration: i64, start_frame: usize) {
+        self.stop_companion_story();
         // The standing clips would not fit a window ledge.
         if self.perched() {
             action = seated_clip(action);
@@ -150,6 +155,7 @@ impl Pet {
         if action == "IDLE" && self.perched() {
             action = "PERCH";
         }
+        self.behavior.companion.after_play(action);
         self.check_landing_transition(action);
         if self.action != action {
             self.dj_frame = None;
@@ -329,6 +335,9 @@ impl Pet {
             self.show_frame(self.frame + 1);
             return;
         }
+        if self.advance_companion() {
+            return;
+        }
         match self.action {
             "CLIMB" if self.climbing() => self.show_frame(first),
             action if crate::details::is_detail(action) => {
@@ -419,6 +428,9 @@ impl Pet {
         if self.action == "WALK" {
             deadline = deadline.min(self.last_tick + 40);
         }
+        if self.moving_with_stolen_cursor() {
+            deadline = deadline.min(self.last_tick + 16);
+        }
         if self.until != 0 {
             deadline = deadline.min(self.until);
         }
@@ -446,6 +458,7 @@ impl Pet {
     pub fn menu_opened(&mut self) {
         self.cancel_climb();
         self.menu_open = true;
+        self.cancel_live_companion();
         self.reset_cursor_tracking();
         self.reset_nudge();
         // He does not walk away from his own menu.
@@ -468,6 +481,7 @@ impl Pet {
         self.last_tick = self.now;
         self.expire_quiet();
         if self.hidden {
+            self.cancel_hidden_companion();
             self.reset_cursor_tracking();
             return;
         }
@@ -494,7 +508,11 @@ impl Pet {
             return;
         }
         if self.perched() {
+            let origin = (self.x, self.y);
             self.follow_window();
+            if origin != (self.x, self.y) {
+                self.companion_window_moved();
+            }
         }
         if !self.perched() && !self.flying && self.now >= self.refresh_bounds {
             // Monitors come and go even while he stands still.
@@ -511,6 +529,7 @@ impl Pet {
             self.fly(elapsed);
             return;
         }
+        self.check_companion_priority();
         if !self.locked && self.tick_automatic(inactive_ms, local_hour) {
             return;
         }
@@ -535,6 +554,7 @@ impl Pet {
                 self.x = (self.x + distance).clamp(f64::from(left), f64::from(right));
             }
         }
+        self.move_with_stolen_cursor();
         if self.action == "MUSIC_DJ"
             && let (Some(offset), Some(deadline)) = (self.dj_frame, self.dj_deadline)
         {
@@ -543,6 +563,9 @@ impl Pet {
                 self.show_frame(frame);
             }
             self.next = deadline.max(self.now + 1);
+            return;
+        }
+        if self.waiting_for_stolen_cursor() {
             return;
         }
         if self.now >= self.next {
@@ -574,6 +597,13 @@ impl Pet {
             self.decision = self.decision.max(self.now + 1000);
         }
 
+        // The first five frames complete the impact before work or music can take over.
+        if self.landing
+            && self.action == "FAKE_DEATH"
+            && self.frame < self.clips["FAKE_DEATH"].0 + 5
+        {
+            return false;
+        }
         let agent_activity = is_agent_activity(self.action);
         let interruptible = matches!(
             self.action,
@@ -582,6 +612,7 @@ impl Pet {
             || IDLE_ACTIONS.contains(&self.action)
             || is_standing_one_shot(self.action)
             || is_balance(self.action)
+            || self.companion_story_running()
             || agent_activity;
         if interruptible && let Some(action) = self.signal_action() {
             self.behavior.cursor_reaction = false;
@@ -647,7 +678,11 @@ impl Pet {
             return false;
         } else if self.quiet() {
             // Nothing idle, only the calm loop and the rest above.
-        } else if self.laptop_doze() || self.sample_cursor_attention() || self.idle_detail() {
+        } else if self.laptop_doze()
+            || self.sample_cursor_attention()
+            || self.companion_idle()
+            || self.idle_detail()
+        {
             return true;
         } else if decision_due && self.watching_since().is_none() {
             return self.decide_idle(quiet_ms);
@@ -708,6 +743,9 @@ impl Pet {
             self.decision = self.now + i64::from(self.rng(3500, 9000));
             return false;
         }
+        if perched && self.linger_on_perch() {
+            return false;
+        }
 
         let jump_chance = if self.settings.mood && self.behavior.mood.energetic() {
             2
@@ -766,6 +804,8 @@ impl Pet {
         self.suspend_cursor_awareness();
         self.behavior.awareness.forget();
         self.behavior.gestures.reset();
+        self.behavior.companion.reset_pointer();
+        self.behavior.companion.reset_perch_idle();
     }
 
     /// Whether he is doing something of his own accord that a close pointer cuts short.
@@ -790,7 +830,9 @@ impl Pet {
                 self.action,
                 "CURIOUS" | "DUCK" | "DIZZY" | "PERCH_DUCK" | "PERCH_DIZZY"
             ) && self.behavior.cursor_reaction
-                || self.ambient_activity())
+                || self.ambient_activity()
+                || self.keeping_hover_targets()
+                || self.looking_for_hidden_ears())
             && self.fetch.is_none()
             && !self.locked
             && !self.hidden
@@ -814,6 +856,7 @@ impl Pet {
     fn sample_cursor_attention(&mut self) -> bool {
         if !self.cursor_eligible() {
             self.behavior.gestures.reset();
+            self.behavior.companion.reset_pointer();
             return false;
         }
         if self.test || self.audit || !self.behavior.awareness.due(self.now) {
@@ -843,10 +886,15 @@ impl Pet {
         if !self.cursor_eligible() {
             self.suspend_cursor_awareness();
             self.behavior.gestures.reset();
+            self.behavior.companion.reset_pointer();
             return false;
         }
         if !self.behavior.awareness.due(self.now) {
             return false;
+        }
+        if self.looking_for_hidden_ears() {
+            self.behavior.awareness.sample(self.now, None, Step::Follow);
+            return self.look_for_hidden_ears(point);
         }
         if let Some(point) = point {
             let width = f64::from(self.w());
@@ -863,8 +911,18 @@ impl Pet {
             self.play_cursor_reaction(action);
             return true;
         }
+        if self.keeping_hover_targets() {
+            self.track_hover_exits(point);
+            self.behavior.awareness.sample(self.now, None, Step::Follow);
+            return false;
+        }
+        let (reacted, hovering) = self.companion_cursor(point);
+        if reacted {
+            self.behavior.awareness.sample(self.now, None, Step::Follow);
+            return true;
+        }
         let step = match self.action {
-            "IDLE" if !self.perched() => Step::React,
+            "IDLE" if !self.perched() && !hovering => Step::React,
             "IDLE" | "PERCH" => Step::Dwell,
             _ if self.ambient_activity() => Step::Dwell,
             _ => Step::Follow,
@@ -1196,7 +1254,7 @@ impl Pet {
             let (dx, dy) = self.drag_offset(x, y);
             self.x = self.behavior.origin.0 + dx;
             self.y = self.behavior.origin.1 + dy;
-            if self.end_pickup(x, y) {
+            if self.finish_pickup(x, y, true) {
                 self.mood_event(Event::ThrowReleased);
             }
         } else if !self.flying {
@@ -1229,11 +1287,12 @@ impl Pet {
     }
 
     pub fn begin_pickup(&mut self) {
+        self.cancel_companion_preview();
         let passing = matches!(self.action, "PAT" | "PERCH_PAT" | "PERCH_COYOTE" | "PICKUP");
         if !self.flying && self.locked && !passing {
             self.return_pose = self.action;
         }
-        self.flying = false;
+        self.stop_flight();
         if let Some((x, y)) = self.climb_desktop_position() {
             self.clear_climb();
             (self.pickup_desk_x, self.pickup_desk_y) = (x, y);
@@ -1251,8 +1310,12 @@ impl Pet {
         self.show_frame(self.clips["PICKUP"].0 + 3);
     }
 
-    /// Returns whether release velocity launched a throw rather than a drop.
     pub fn end_pickup(&mut self, x: i32, y: i32) -> bool {
+        self.finish_pickup(x, y, false)
+    }
+
+    /// Returns whether release velocity launched a throw rather than a drop.
+    fn finish_pickup(&mut self, x: i32, y: i32, released: bool) -> bool {
         self.drag = false;
         self.protect_landing();
         if self.physics_enabled() {
@@ -1262,7 +1325,11 @@ impl Pet {
                 self.snap_to_window(x, y);
             }
             if !self.perched() && (self.y < self.floor_y() || (vx, vy) != (0.0, 0.0)) {
-                self.launch(vx, vy, false);
+                if released {
+                    self.launch_from_release(vx, vy);
+                } else {
+                    self.launch(vx, vy, false);
+                }
                 return (vx, vy) != (0.0, 0.0);
             }
         } else if !self.test && !self.audit {
@@ -1315,7 +1382,7 @@ impl Pet {
         pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 666 && pet.clips.len() == 62,
+            pet.durations.len() == 949 && pet.clips.len() == 87,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
