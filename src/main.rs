@@ -35,6 +35,7 @@ use physics::Physics;
 struct Settings {
     size: f64,
     typing: bool,
+    print_screen: bool,
     top: bool,
     x: Option<i32>,
     y: Option<i32>,
@@ -82,6 +83,7 @@ impl Default for Settings {
         Self {
             size: 3.,
             typing: true,
+            print_screen: true,
             top: true,
             x: None,
             y: None,
@@ -477,9 +479,10 @@ fn behaviours_switched_off_by_an_old_file_are_on_again() {
     let kept: serde_json::Value = serde_json::from_slice(old).unwrap();
     let saved = serde_json::to_value(&s).unwrap();
     let saved = saved.as_object().unwrap();
-    assert_eq!(saved.len(), 10);
+    assert!(s.print_screen && !s.typing);
+    assert_eq!(saved.len(), 11);
     for (key, value) in saved {
-        if key != "Quiet" {
+        if key != "Quiet" && key != "PrintScreen" {
             assert_eq!(*value, kept[key], "{key}");
         }
     }

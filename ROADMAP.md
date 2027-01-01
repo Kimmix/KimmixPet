@@ -22,8 +22,12 @@ The order is provisional. Effort estimates include sprite work and still need a 
 - [x] **Cursor stealing** — Kimmix pounces, grabs a pixel copy of the pointer and runs along the taskbar. When the real pointer moves, he looks from one to the other and quietly drops his copy. The real pointer stays visible and usable throughout.
 - [x] **Hide and seek** — He hides behind a window, with just his ears giving him away. Hover over the ears to find him.
 - [x] **Paw high-five** — While Kimmix is standing, hold the pointer above his head for 800 ms. He hops up to tap it. Seated Kimmix keeps his normal gaze behavior and never triggers a high-five.
-- [ ] **Dream bubbles** — While asleep, he dreams of RAM, food, music or chasing his ball.
-- [ ] **Self-maintenance** — He polishes his visor, adjusts his ears or brushes his tail.
+- [x] **Dream bubbles** — While asleep, he dreams of RAM, food, music or chasing his ball.
+- [x] **Visor cleaning** — He wipes his visor after three nose boops.
+- [x] **Ear adjustment** — He sometimes straightens his ears after a hard landing.
+- [x] **Phantom itch** — He crouches and scratches his ear with a hind paw on the floor.
+- [x] **Print Screen** — He poses after the key is released, with a separate opt-out.
+- [ ] **Tail grooming** — He brushes his tail.
 - [x] **Fake death** — After a spectacular throw, his visor shows `X_X`. One eye opens to check whether anyone is watching.
 - [ ] **Favorite spot** — He learns where you often put him down and sometimes returns there on his own.
 

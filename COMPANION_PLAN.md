@@ -2,6 +2,10 @@
 
 See the [feature roadmap](ROADMAP.md) for new ideas and suggested priorities.
 
+## Little signs of life · v0.12.0
+
+The [five reactions](README.md#new-in-0120) add 306 frames and 17 tags for a total of 1,255 frames and 104 tags. Phantom itch uses the crouching hind-paw animation. Its four-frame scratch plays three times between the crouch and recovery. The upper ear moves with the lower ear while both horns stay fixed to the skull. The Print Screen setting is independent of typing and checks for key release without saving key values or capturing images.
+
 ## Companion update · v0.11.0
 
 The approved sprite set adds 283 frames across 25 tags, bringing the master to 949 frames and 87 tags. The [seven interactions](README.md#new-in-0110) share the **Animations → Companion** menu. Boops and USB reactions have seated variants. High-five is standing-only and uses the short-arm hopping pose. Cursor stealing uses the revised lunge and carry poses. The older version notes below describe their respective releases.

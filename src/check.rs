@@ -20,7 +20,19 @@ impl Pet {
         {
             return Err("Settings mismatch".into());
         }
-        self.keyboard(true);
+        self.settings.typing = false;
+        self.keyboard(self.wants_keys());
+        if !self.keys {
+            return Err("Print Screen registration without typing".into());
+        }
+        self.settings.print_screen = false;
+        self.keyboard(self.wants_keys());
+        if self.keys {
+            return Err("Keyboard kept with both reactions off".into());
+        }
+        self.settings.typing = true;
+        self.keyboard(self.wants_keys());
+        self.settings.print_screen = true;
         if !self.keys {
             return Err("Keyboard registration".into());
         }

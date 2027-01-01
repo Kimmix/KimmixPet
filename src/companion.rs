@@ -1,5 +1,5 @@
 use super::Pet;
-use crate::{gesture::Hover, native};
+use crate::{details::is_nap_dream, gesture::Hover, native};
 use windows_sys::Win32::Foundation::POINT;
 
 const MINUTE: i64 = 60_000;
@@ -11,9 +11,12 @@ pub(super) struct Companion {
     high_five: Hover,
     ears: Hover,
     boop_after: i64,
+    boops: u8,
     five_after: i64,
     steal_after: i64,
     usb_after: i64,
+    photo_after: i64,
+    itch_due: i64,
     hide_after: i64,
     hide_due: Option<i64>,
     fish_due: i64,
@@ -28,6 +31,10 @@ struct Story {
 
 enum Scene {
     Reaction,
+    Boop,
+    Itch {
+        loops_left: u8,
+    },
     Steal {
         from: f64,
         travel: f64,
@@ -116,7 +123,8 @@ impl Pet {
 
     fn play_story(&mut self, action: &'static str, story: Story) {
         self.play(action, 0, 0);
-        self.behavior.ambient = !story.preview && matches!(story.scene, Scene::Fish { .. });
+        self.behavior.ambient =
+            !story.preview && matches!(story.scene, Scene::Fish { .. } | Scene::Itch { .. });
         self.locked = story.preview;
         self.behavior.companion.story = Some(story);
     }
@@ -135,10 +143,12 @@ impl Pet {
         let scene = match action {
             "STEAL_POUNCE" => self.steal_scene(0.0, None),
             "HIDE_DOWN" => Scene::Hide { until: 0 },
+            "ITCH_START" => Scene::Itch { loops_left: 3 },
             "FISH_CAST" => Scene::Fish {
                 catch: catch_at(self.rng(0, 100)),
                 repeat: true,
             },
+            action if is_nap_dream(action) => Scene::Reaction,
             _ => return false,
         };
         self.locked = false;
@@ -186,12 +196,14 @@ impl Pet {
     }
 
     pub(crate) fn cancel_hidden_companion(&mut self) {
+        self.cancel_nap_dream();
         if self.hidden && self.companion_preview() {
             self.cancel_companion_preview();
             self.play("IDLE", 0, 0);
         }
         self.cancel_live_companion();
         self.behavior.companion.fish_due = 0;
+        self.behavior.companion.itch_due = 0;
     }
 
     pub(super) fn companion_window_moved(&mut self) {
@@ -279,6 +291,17 @@ impl Pet {
             );
             return true;
         }
+        if self.settings.idle_details && self.action == "IDLE" && self.on_companion_floor() {
+            let due = self.behavior.companion.itch_due;
+            if self.now >= due {
+                self.behavior.companion.itch_due =
+                    self.now + i64::from(self.rng(6 * 60_000, 12 * 60_000 + 1));
+                if due != 0 {
+                    self.start_story("ITCH_START", Scene::Itch { loops_left: 3 });
+                    return true;
+                }
+            }
+        }
         false
     }
 
@@ -297,6 +320,17 @@ impl Pet {
                 if connected { "USB_IN" } else { "USB_OUT" },
                 Scene::Reaction,
             );
+        }
+    }
+
+    pub(crate) fn print_screen_event(&mut self) {
+        if self.settings.print_screen
+            && self.companion_available()
+            && self.companion_pose()
+            && self.now >= self.behavior.companion.photo_after
+        {
+            self.behavior.companion.photo_after = self.now + 5_000;
+            self.start_story("PHOTO", Scene::Reaction);
         }
     }
 
@@ -320,7 +354,11 @@ impl Pet {
     }
 
     pub(super) fn keeping_hover_targets(&self) -> bool {
-        self.companion_story_running() && matches!(self.action, "BOOP" | "PERCH_BOOP" | "HIGH_FIVE")
+        self.companion_story_running()
+            && matches!(
+                self.action,
+                "BOOP" | "PERCH_BOOP" | "HIGH_FIVE" | "VISOR_CLEAN" | "PERCH_VISOR_CLEAN"
+            )
     }
 
     pub(super) fn track_hover_exits(&mut self, point: Option<POINT>) {
@@ -346,7 +384,7 @@ impl Pet {
         if state.boop.sample(self.now, nose, 600) && self.now >= state.boop_after {
             state.boop.spend();
             state.boop_after = self.now + 3_000;
-            self.start_story("BOOP", Scene::Reaction);
+            self.start_story("BOOP", Scene::Boop);
             return (true, true);
         }
         let high_five = state.high_five.sample(self.now, paw_up, 800);
@@ -479,6 +517,23 @@ impl Pet {
             return false;
         };
         let next = match (&mut story.scene, self.action) {
+            (Scene::Boop, _) => {
+                let count = &mut self.behavior.companion.boops;
+                *count += 1;
+                if *count < 3 {
+                    self.play("IDLE", 0, 0);
+                    return true;
+                }
+                *count = 0;
+                story.scene = Scene::Reaction;
+                "VISOR_CLEAN"
+            }
+            (Scene::Itch { .. }, "ITCH_START") => "ITCH_SCRATCH",
+            (Scene::Itch { loops_left }, "ITCH_SCRATCH") if *loops_left > 1 => {
+                *loops_left -= 1;
+                "ITCH_SCRATCH"
+            }
+            (Scene::Itch { .. }, "ITCH_SCRATCH") => "ITCH_END",
             (Scene::Steal { started, .. }, "STEAL_POUNCE") => {
                 *started = self.now;
                 self.last_tick = self.now;
@@ -635,6 +690,107 @@ mod tests {
         pet.observe_cursor(None);
         aim(&mut pet, 55, 40, 7);
         assert_eq!(pet.action, "BOOP");
+    }
+
+    #[test]
+    fn every_third_completed_boop_cleans_the_visor_in_place() {
+        for (idle, boop, clean, nose_y) in [
+            ("IDLE", "BOOP", "VISOR_CLEAN", 40),
+            ("PERCH", "PERCH_BOOP", "PERCH_VISOR_CLEAN", 38),
+        ] {
+            let mut pet = on_floor();
+            if idle == "PERCH" {
+                pet.sit_for_test();
+            }
+            let leave_nose = |pet: &mut Pet| {
+                pet.now += 3_000;
+                pet.observe_cursor(None);
+            };
+            aim(&mut pet, 55, nose_y, 7);
+            assert_eq!(pet.action, boop);
+            pet.play("IDLE", 0, 0);
+            leave_nose(&mut pet);
+            pet.react("BOOP");
+            finish_clip(&mut pet, boop);
+            leave_nose(&mut pet);
+            for _ in 0..2 {
+                aim(&mut pet, 55, nose_y, 7);
+                finish_clip(&mut pet, boop);
+                assert_eq!(pet.action, idle);
+                leave_nose(&mut pet);
+            }
+            aim(&mut pet, 55, nose_y, 7);
+            finish_clip(&mut pet, boop);
+            finish_clip(&mut pet, clean);
+            assert_eq!(pet.action, idle);
+            aim(&mut pet, 55, nose_y, 10);
+            assert_eq!(pet.action, idle);
+            leave_nose(&mut pet);
+            aim(&mut pet, 55, nose_y, 7);
+            finish_clip(&mut pet, boop);
+            assert_eq!(pet.action, idle);
+        }
+    }
+
+    #[test]
+    fn phantom_itch_stays_on_the_floor_and_scratches_three_times() {
+        let mut pet = on_floor();
+        assert!(!pet.companion_idle());
+        assert!(pet.behavior.companion.itch_due >= pet.now + 6 * MINUTE);
+        pet.behavior.companion.itch_due = pet.now;
+        pet.settings.gravity = false;
+        pet.y -= 20.0;
+        assert!(!pet.companion_idle());
+        pet.y = pet.floor_y();
+        assert!(pet.companion_idle());
+        finish_clip(&mut pet, "ITCH_START");
+        for _ in 0..3 {
+            finish_clip(&mut pet, "ITCH_SCRATCH");
+        }
+        finish_clip(&mut pet, "ITCH_END");
+        assert_eq!(pet.action, "IDLE");
+
+        pet.behavior.companion.itch_due = pet.now;
+        assert!(pet.companion_idle());
+        pet.signal_for_test();
+        pet.tick();
+        assert_eq!(pet.action, "LAPTOP");
+
+        let mut pet = on_floor();
+        assert!(pet.preview_companion("ITCH_START"));
+        assert!(pet.locked);
+        finish_clip(&mut pet, "ITCH_START");
+        for _ in 0..3 {
+            finish_clip(&mut pet, "ITCH_SCRATCH");
+        }
+        finish_clip(&mut pet, "ITCH_END");
+        assert!(!pet.locked && pet.action == "IDLE");
+        assert_eq!(pet.behavior.companion.itch_due, 0);
+    }
+
+    #[test]
+    fn print_screen_respects_settings_availability_and_pose() {
+        let mut pet = on_floor();
+        for block in [
+            |pet: &mut Pet, on| pet.settings.print_screen = !on,
+            |pet: &mut Pet, on| pet.settings.quiet = on,
+            |pet: &mut Pet, on| pet.hidden = on,
+            |pet: &mut Pet, on| pet.locked = on,
+        ] {
+            block(&mut pet, true);
+            pet.print_screen_event();
+            assert_eq!(pet.action, "IDLE");
+            block(&mut pet, false);
+        }
+        pet.print_screen_event();
+        finish_clip(&mut pet, "PHOTO");
+        pet.print_screen_event();
+        assert_eq!(pet.action, "IDLE");
+        pet.now += 5_000;
+        pet.sit_for_test();
+        pet.print_screen_event();
+        finish_clip(&mut pet, "PERCH_PHOTO");
+        assert_eq!(pet.action, "PERCH");
     }
 
     #[test]
@@ -857,6 +1013,15 @@ mod tests {
             ("FISH_CPU", 14, 2_440),
             ("FISH_CABLE", 14, 2_440),
             ("FISH_GOLD", 14, 2_440),
+            ("VISOR_CLEAN", 30, 5_000),
+            ("PERCH_VISOR_CLEAN", 30, 5_000),
+            ("EAR_FIX", 20, 2_500),
+            ("PERCH_EAR_FIX", 20, 2_500),
+            ("PHOTO", 22, 3_000),
+            ("PERCH_PHOTO", 22, 3_000),
+            ("ITCH_START", 8, 1_130),
+            ("ITCH_SCRATCH", 4, 350),
+            ("ITCH_END", 6, 1_010),
         ] {
             let (first, last) = pet.clips[tag];
             assert_eq!(

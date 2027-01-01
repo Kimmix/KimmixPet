@@ -5,12 +5,28 @@ use crate::awareness::{WATCH_BLINK_MS, WATCH_GRACE_MS, WATCH_TWITCH_MS};
 /// the two poses it starts from.
 const PERCH_TWITCH_GRACE_MS: i64 = 1500;
 
+const DREAMS: [[&str; 4]; 2] = [
+    [
+        "SIT_DREAM_RAM",
+        "SIT_DREAM_SNACK",
+        "SIT_DREAM_MUSIC",
+        "SIT_DREAM_BALL",
+    ],
+    [
+        "LURK_DREAM_RAM",
+        "LURK_DREAM_SNACK",
+        "LURK_DREAM_MUSIC",
+        "LURK_DREAM_BALL",
+    ],
+];
+
 #[derive(Default)]
 pub struct Details {
     blink: i64,
     twitch: i64,
     glitch: i64,
     peek: i64,
+    dream: i64,
     /// The watch that the two deadlines below belong to.
     watch: Option<i64>,
     watch_blink: i64,
@@ -22,7 +38,7 @@ pub fn is_detail(action: &str) -> bool {
 }
 
 /// The clips that are also drawn seated, each with its version for a window.
-const SEATED: [(&str, &str); 14] = [
+const SEATED: [(&str, &str); 17] = [
     ("GAZE_LEFT", "PERCH_GAZE_LEFT"),
     ("GAZE_RIGHT", "PERCH_GAZE_RIGHT"),
     ("GAZE_UP", "PERCH_GAZE_UP"),
@@ -37,6 +53,9 @@ const SEATED: [(&str, &str); 14] = [
     ("BOOP", "PERCH_BOOP"),
     ("USB_IN", "PERCH_USB_IN"),
     ("USB_OUT", "PERCH_USB_OUT"),
+    ("VISOR_CLEAN", "PERCH_VISOR_CLEAN"),
+    ("EAR_FIX", "PERCH_EAR_FIX"),
+    ("PHOTO", "PERCH_PHOTO"),
 ];
 
 /// What to play for a clip while he is on a window.
@@ -74,7 +93,14 @@ pub fn is_standing_one_shot(action: &str) -> bool {
                 | "HIGH_FIVE"
                 | "USB_IN"
                 | "USB_OUT"
+                | "VISOR_CLEAN"
+                | "EAR_FIX"
+                | "PHOTO"
         )
+}
+
+pub fn is_nap_dream(action: &str) -> bool {
+    DREAMS.iter().any(|dreams| dreams.contains(&action))
 }
 
 impl Pet {
@@ -231,6 +257,38 @@ impl Pet {
             return false;
         }
         self.play_within("PEEK", "SIT");
+        true
+    }
+
+    pub(crate) fn reset_dream_deadline(&mut self, action: &str) {
+        if !matches!(action, "SIT" | "LURK" | "PEEK") && !is_nap_dream(action) {
+            self.details.dream = 0;
+        }
+    }
+
+    /// Adds a bubble once he has settled into the final nap pose.
+    pub(crate) fn sleepy_dream(&mut self) -> bool {
+        let pose = self.action;
+        if !self.settings.idle_details
+            || self.quiet()
+            || self.audit
+            || self.menu_open
+            || !matches!(pose, "SIT" | "LURK")
+            || self.until != 0
+            || self.frame != self.clips[pose].1
+        {
+            return false;
+        }
+        let deadline = self.details.dream;
+        if self.now < deadline {
+            return false;
+        }
+        self.details.dream = self.now + i64::from(self.rng(60_000, 120_001));
+        if deadline == 0 {
+            return false;
+        }
+        let kind = self.rng(0, 4) as usize;
+        self.play_within(DREAMS[usize::from(pose == "LURK")][kind], pose);
         true
     }
 }

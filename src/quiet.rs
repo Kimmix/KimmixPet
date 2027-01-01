@@ -38,9 +38,9 @@ impl Pet {
             .then_some((self.quiet_timer.until - self.now + 59_999) / 60_000)
     }
 
-    /// Typing is only listened for when he may answer it.
+    /// Both reactions share the same keyboard registration.
     pub(crate) fn wants_keys(&self) -> bool {
-        self.settings.typing && !self.hidden && !self.quiet()
+        (self.settings.typing || self.settings.print_screen) && !self.hidden && !self.quiet()
     }
 
     pub(crate) fn start_quiet(&mut self, length: Length) {

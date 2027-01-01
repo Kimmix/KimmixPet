@@ -16,10 +16,20 @@ The [MIT License](LICENSE) covers the source code, scripts and software document
 - **Gravity** sets how fast he falls. With gravity off Kimmix stays where you put him.
 - **Settings → Start with Windows** is off by default. Turning it on adds Kimmix to your own Windows startup apps, using the location of the file you are running. Turn it on again if you move the file.
 - Sizes follow each display's scaling, so 2× looks the same on a 100% and a 200% display.
-- **Settings → Laptop while typing** counts keyboard device notifications without retrieving key values. Holding one key down is recognized by its steady timing and does not count. **Settings → Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
+- **Settings → Laptop while typing** counts keyboard device notifications by timing alone. Holding one key down is recognized by its steady timing and does not count. **Settings → Hide during fullscreen** pauses animation, typing detection and audio analysis on the pet's monitor.
 - **Music** follows Windows media sessions. Select Off or one of three responses. During DJ scratch, Kimmix analyzes the default multimedia output via WASAPI loopback to match the beat and show the output level, including other apps. No microphone input, saved audio or network transmission. Some players omit media metadata and irregular rhythms can produce half-time or double-time estimates.
 
 The app saves settings in `%LOCALAPPDATA%\KimmixPet-Rust\settings.json`. An invalid value falls back to its default and the rest are kept. An unreadable file is copied to `settings.invalid.json`. Switches from versions before 0.10.0 that no longer exist are ignored. Restarting releases a held pose. Diagnostics and benchmarks leave preferences unchanged.
+
+### New in 0.12.0
+
+Hold **Shift** and right-click Kimmix. Open **Animations → Resting** for dreams or **Animations → Companion** for the other reactions. Put him on the desktop floor to preview Phantom itch.
+
+- **Dream bubbles** appear during long daytime and blanket naps. Look for RAM, a cookie, a musical note or a fetch ball.
+- **Visor cleaning** follows every third completed nose boop. Kimmix wipes away the smudge and gives you a suspicious look.
+- **Ear adjustment** sometimes replaces his embarrassed look after a hard landing, on the floor or a window ledge.
+- **Phantom itch** makes him crouch on the floor and scratch his ear three times with a hind paw.
+- **Settings → React to Print Screen** is on by default and independent of typing. When idle, he poses after you release Print Screen. While enabled, the app checks incoming keyboard packets for Print Screen. It saves no keys and never reads or captures your screen. Turning this off leaves typing detection based solely on notification timing.
 
 ### New in 0.11.0
 
@@ -35,7 +45,7 @@ Hold **Shift**, right-click Kimmix and open **Animations → Companion** to try 
 
 ## Companion behavior
 
-Kimmix is meant to be discovered, so his behaviors have no switches. **This section gives them away.**
+Kimmix has a few more surprises to discover. **This section gives them away.**
 
 - **Pointer.** An idle Kimmix turns toward the pointer and perks up after a short hover. Move away before approaching again. A stationary pointer does not keep him awake. When the pointer comes close he stops walking, napping, hiding in his box or any other idle action, stands still and follows it with his visor, blinking now and then. He loses interest after it has been still for 15 seconds, and looks again when it moves. On a window ledge he stops walking and follows it with his eye while his tail and legs keep moving, but he does not turn around. Rush the pointer at his head and he ducks. Circle it around him three times within six seconds and he gets dizzy. Both work on a window too.
 - **Small signs of life.** He blinks and twitches an ear now and then, and his visor rarely glitches while nothing is near. On a window his ear and visor do the same. He wags his tail after a head pat, on the desktop or on a window, looks embarrassed after a hard landing, peeks with one eye during a daytime rest, and nods off over the laptop when you pause after at least 20 seconds of typing. After a minute without input he rests, under a blanket between 10 pm and 6 am.
@@ -121,7 +131,7 @@ To set up the hooks by hand instead, register one command hook for each of `User
 
 ## Development
 
-The release script builds **dist/Kimmix Desktop Pet.exe** with all 949 frames, 87 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
+The release script builds **dist/Kimmix Desktop Pet.exe** with all 1,255 frames, 104 animation tags and the icon embedded. Use stable Rust for x86_64-pc-windows-msvc with MSVC C++ build tools and a Windows SDK. Run in this directory so Cargo picks up the static runtime configuration.
 
 ```powershell
 .\Release.ps1

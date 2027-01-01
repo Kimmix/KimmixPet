@@ -363,6 +363,47 @@ unsafe extern "system" fn visit(h: HWND, param: isize) -> i32 {
         && (s.top..s.bottom).contains(&(o.y + c.bottom / 2));
     (!focused && width * height < (s.right - s.left) * (s.bottom - s.top) / 2) as i32
 }
+// Only the optional photo reaction inspects the keyboard packet. Respond on
+// release so auto-repeat cannot retrigger the pose or get ahead of capture.
+unsafe fn snapshot_key(handle: LPARAM) -> Option<bool> {
+    let mut packet = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    let header = size_of::<RAWINPUTHEADER>() as u32;
+    let read = GetRawInputData(
+        handle as _,
+        RID_INPUT,
+        (&raw mut packet).cast(),
+        &mut size,
+        header,
+    );
+    if read == u32::MAX
+        || read < header + size_of::<RAWKEYBOARD>() as u32
+        || packet.header.dwType != RIM_TYPEKEYBOARD
+    {
+        return None;
+    }
+    snapshot_release(packet.data.keyboard)
+}
+
+fn snapshot_release(key: RAWKEYBOARD) -> Option<bool> {
+    (key.VKey == VK_SNAPSHOT).then_some(matches!(key.Message, WM_KEYUP | WM_SYSKEYUP))
+}
+
+#[test]
+fn photo_only_on_print_screen_release() {
+    let key = |vkey, message| {
+        snapshot_release(RAWKEYBOARD {
+            VKey: vkey,
+            Message: message,
+            ..Default::default()
+        })
+    };
+    assert_eq!(key(VK_SPACE, WM_KEYUP), None);
+    assert_eq!(key(VK_SNAPSHOT, WM_KEYDOWN), Some(false));
+    assert_eq!(key(VK_SNAPSHOT, WM_KEYUP), Some(true));
+    assert_eq!(key(VK_SNAPSHOT, WM_SYSKEYUP), Some(true));
+}
+
 impl Pet {
     pub unsafe fn keyboard(&mut self, on: bool) {
         if self.keys == on {
@@ -540,9 +581,19 @@ impl Pet {
                         tray(h, NIM_ADD, TIP);
                     }
                     match m {
-                        WM_INPUT => {
-                            if self.keys {
-                                self.key();
+                        WM_INPUT if self.keys && self.wants_keys() => {
+                            let snapshot = if self.settings.print_screen {
+                                snapshot_key(msg.lParam)
+                            } else {
+                                None
+                            };
+                            match snapshot {
+                                Some(true) => {
+                                    self.print_screen_event();
+                                    SetTimer(h, 1, 12, None);
+                                }
+                                None if self.settings.typing => self.key(),
+                                _ => (),
                             }
                         }
                         WM_LBUTTONDOWN => {
@@ -645,6 +696,7 @@ unsafe fn app(args: &[String]) -> Result<bool, String> {
         p.settings.roam = false;
         p.settings.sleep = false;
         p.settings.typing = false;
+        p.settings.print_screen = false;
     }
     if test {
         p.settings.gravity = false

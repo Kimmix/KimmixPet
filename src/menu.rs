@@ -16,6 +16,10 @@ const ANIMATIONS: [(&str, Entries); 8] = [
             ("STEAL_POUNCE", "Cursor stealing"),
             ("HIDE_DOWN", "Hide and seek"),
             ("FISH_CAST", "RAM fishing"),
+            ("ITCH_START", "Phantom itch"),
+            ("VISOR_CLEAN", "Visor cleaning"),
+            ("EAR_FIX", "Ear fix"),
+            ("PHOTO", "Surprised photo"),
         ],
     ),
     (
@@ -28,6 +32,14 @@ const ANIMATIONS: [(&str, Entries); 8] = [
             ("LAPTOP", "Laptop"),
             ("LAPTOP_DOZE", "Laptop doze"),
             ("PEEK", "Sleepy peek"),
+            ("SIT_DREAM_RAM", "Daytime dream: RAM"),
+            ("SIT_DREAM_SNACK", "Daytime dream: Snack"),
+            ("SIT_DREAM_MUSIC", "Daytime dream: Music"),
+            ("SIT_DREAM_BALL", "Daytime dream: Ball"),
+            ("LURK_DREAM_RAM", "Blanket dream: RAM"),
+            ("LURK_DREAM_SNACK", "Blanket dream: Snack"),
+            ("LURK_DREAM_MUSIC", "Blanket dream: Music"),
+            ("LURK_DREAM_BALL", "Blanket dream: Ball"),
         ],
     ),
     (
@@ -108,6 +120,7 @@ fn animations() -> impl Iterator<Item = (&'static str, &'static str)> {
 fn preview_entry(action: &'static str) -> &'static str {
     match action {
         "PERCH" => "IDLE",
+        "ITCH_SCRATCH" | "ITCH_END" => "ITCH_START",
         s if s.starts_with("FISH_") => "FISH_CAST",
         s if s.starts_with("STEAL_") => "STEAL_POUNCE",
         s if s.starts_with("HIDE_") => "HIDE_DOWN",
@@ -139,6 +152,7 @@ mod id {
     pub const RESTART: usize = 64;
     /// The first of `connect::AGENTS`.
     pub const AGENT: usize = 65;
+    pub const PRINT_SCREEN: usize = 68;
     pub const HOME: usize = 70;
     pub const QUIT: usize = 71;
     /// The first of the animations.
@@ -348,6 +362,12 @@ impl Pet {
         let s = &self.settings;
         let menu = sub(root, "S&ettings");
         entry(menu, id::TYPING, "Laptop while &typing", s.typing);
+        entry(
+            menu,
+            id::PRINT_SCREEN,
+            "React to &Print Screen",
+            s.print_screen,
+        );
         entry(menu, id::TOP, "Always &on top", s.top);
         let label = "&Hide during fullscreen";
         entry(menu, id::FULLSCREEN, label, s.hide_fullscreen);
@@ -394,6 +414,10 @@ impl Pet {
     fn preview_available(&self, tag: &str) -> bool {
         match tag {
             "HIDE_DOWN" => self.perched() && !self.adrift(),
+            tag if details::is_nap_dream(tag) => !self.flying,
+            "ITCH_START" => {
+                !self.perched() && !self.flying && (self.y - self.floor_y()).abs() < 1.0
+            }
             "HIGH_FIVE" | "FAKE_DEATH" | "STEAL_POUNCE" | "FISH_CAST" => {
                 !self.perched() && !self.flying
             }
@@ -513,7 +537,10 @@ impl Pet {
             id::SIZE..=48 => self.resize(SIZES[id - id::SIZE]),
             id::GRAVITY_OFF => self.choose_gravity(None),
             id::GRAVITY..=54 => self.choose_gravity(Some(LEVELS[id - id::GRAVITY])),
-            id::TYPING => self.settings.typing = !self.settings.typing,
+            id::TYPING => {
+                self.settings.typing = !self.settings.typing;
+                self.reset_keys();
+            }
             id::TOP => {
                 self.settings.top = !self.settings.top;
                 SetWindowPos(
@@ -531,6 +558,7 @@ impl Pet {
                 );
             }
             id::FULLSCREEN => self.settings.hide_fullscreen = !self.settings.hide_fullscreen,
+            id::PRINT_SCREEN => self.settings.print_screen = !self.settings.print_screen,
             id::STARTUP => self.toggle_startup(),
             id::AGENT..=66 => self.toggle_agent(&connect::AGENTS[id - id::AGENT]),
             id::HOME => self.home(),
@@ -617,6 +645,7 @@ fn commands() {
     assert!(!p.locked && p.action == "IDLE" && p.settings.music == "Off");
     for (id, key) in [
         (id::TYPING, "Typing"),
+        (id::PRINT_SCREEN, "PrintScreen"),
         (id::TOP, "Top"),
         (id::FULLSCREEN, "HideFullscreen"),
     ] {
@@ -626,7 +655,12 @@ fn commands() {
         assert_eq!(serde_json::to_value(&p.settings).unwrap(), expected);
         unsafe { p.select(id, &[]) };
     }
-    assert!(p.settings.typing && p.settings.top && p.settings.hide_fullscreen);
+    assert!(
+        p.settings.typing
+            && p.settings.print_screen
+            && p.settings.top
+            && p.settings.hide_fullscreen
+    );
     for (id, quiet) in [
         (id::QUIET_HALF_HOUR, true),
         (id::QUIET_OFF, false),
@@ -767,6 +801,7 @@ fn the_menu_lists_actions_and_a_few_settings() {
         labels(under(&menu, "S&ettings")),
         [
             "Laptop while &typing",
+            "React to &Print Screen",
             "Always &on top",
             "&Hide during fullscreen",
             "Start with &Windows",
@@ -813,6 +848,7 @@ fn the_menu_lists_actions_and_a_few_settings() {
 fn every_clip_is_reachable_from_exactly_one_entry() {
     let mut p = Pet::new();
     p.test = true;
+    p.y = p.floor_y();
     let mut listed: Vec<_> = animations().map(|clip| clip.0).collect();
     // The ball is the toy's sprite, not one of his.
     for &tag in p.clips.keys().filter(|&&tag| tag != "BALL") {
@@ -838,7 +874,7 @@ fn every_clip_is_reachable_from_exactly_one_entry() {
         let grayed = groups.iter().flat_map(|g| &g.sub).filter(|e| e.grayed);
         assert_eq!(
             grayed.count(),
-            if seated { 4 } else { SEATED_PREVIEWS.len() + 1 }
+            if seated { 5 } else { SEATED_PREVIEWS.len() + 1 }
         );
     }
 }
@@ -859,13 +895,45 @@ fn companion_previews_respect_the_current_pose() {
         p.react("IDLE");
     }
     p.sit_for_test();
-    for tag in ["HIGH_FIVE", "FAKE_DEATH", "STEAL_POUNCE", "FISH_CAST"] {
+    for tag in [
+        "HIGH_FIVE",
+        "FAKE_DEATH",
+        "STEAL_POUNCE",
+        "FISH_CAST",
+        "ITCH_START",
+    ] {
         assert!(!p.preview_available(tag));
         p.preview(tag);
         assert!(p.perched() && p.action == "PERCH");
     }
     p.preview("HIDE_DOWN");
     assert_eq!(p.action, "HIDE_DOWN");
+}
+
+#[test]
+fn dream_previews_play_once_and_leave_a_fall_alone() {
+    let mut p = Pet::new();
+    p.test = true;
+    p.y = p.floor_y();
+    for (tag, return_to) in [("SIT_DREAM_RAM", "IDLE"), ("LURK_DREAM_BALL", "PERCH")] {
+        if return_to == "PERCH" {
+            p.sit_for_test();
+        }
+        p.preview(tag);
+        assert!(p.locked && p.action == tag);
+        let (first, last) = p.clips[tag];
+        for _ in first..=last {
+            p.advance();
+        }
+        assert!(!p.locked && p.action == return_to);
+    }
+    p.launch(0.0, 0.0, false);
+    let falling = p.action;
+    for tag in ["SIT_DREAM_RAM", "LURK_DREAM_BALL"] {
+        assert!(!p.preview_available(tag));
+        p.preview(tag);
+        assert!(p.flying && p.action == falling);
+    }
 }
 
 #[test]

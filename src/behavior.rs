@@ -1,7 +1,7 @@
 use crate::{
     Pet,
     awareness::{Awareness, Gaze, Step},
-    details::{is_seated_one_shot, is_standing_one_shot, seated_clip},
+    details::{is_nap_dream, is_seated_one_shot, is_standing_one_shot, seated_clip},
     gesture::{Gesture, Gestures},
     mood::{Event, IdleChoice, Mood},
     native,
@@ -156,6 +156,7 @@ impl Pet {
             action = "PERCH";
         }
         self.behavior.companion.after_play(action);
+        self.reset_dream_deadline(action);
         self.check_landing_transition(action);
         if self.action != action {
             self.dj_frame = None;
@@ -206,6 +207,18 @@ impl Pet {
 
     pub(crate) fn sleeping(&self) -> bool {
         matches!(self.activity(), "SIT" | "LURK")
+    }
+
+    fn settle_nap(&mut self) {
+        let pose = self.activity();
+        let (first, last) = self.clips[pose];
+        self.play(pose, 0, last - first);
+    }
+
+    pub(super) fn cancel_nap_dream(&mut self) {
+        if is_nap_dream(self.action) && self.behavior.resumes.is_some() {
+            self.settle_nap();
+        }
     }
 
     /// Continues the typing loop without opening the laptop again.
@@ -389,12 +402,18 @@ impl Pet {
                     && (self.ambient_reaction_allowed()
                         || self.perched() && self.quiet_for_reaction()) =>
             {
-                self.play("EMBARRASSED", 0, 0);
+                let action = if !self.quiet() && self.rng(0, 4) == 0 {
+                    "EAR_FIX"
+                } else {
+                    "EMBARRASSED"
+                };
+                self.play(action, 0, 0);
             }
-            "PEEK" if self.behavior.resumes.is_some() => {
-                // Hold the last pose again without lying down a second time.
-                let (first, last) = self.clips["SIT"];
-                self.play("SIT", 0, last - first);
+            action
+                if self.behavior.resumes.is_some()
+                    && (action == "PEEK" || is_nap_dream(action)) =>
+            {
+                self.settle_nap();
             }
             "LAPTOP_DOZE" if self.behavior.resumes.is_some() && self.typing() => {
                 self.resume_laptop();
@@ -609,6 +628,7 @@ impl Pet {
             self.action,
             "IDLE" | "PERCH" | "WALK" | "BOX" | "LAPTOP" | "SIT" | "LURK" | "PEEK" | "LAPTOP_DOZE"
         ) || is_music(self.action)
+            || is_nap_dream(self.action)
             || IDLE_ACTIONS.contains(&self.action)
             || is_standing_one_shot(self.action)
             || is_balance(self.action)
@@ -663,7 +683,7 @@ impl Pet {
             };
             if self.activity() != action {
                 self.play(action, 0, 0);
-            } else if self.sleepy_peek() {
+            } else if self.sleepy_peek() || self.sleepy_dream() {
                 return true;
             }
         } else if self.activity() == "SIT" && self.until == 0 {
@@ -672,7 +692,9 @@ impl Pet {
             self.resume_laptop();
         } else if typing && self.activity() != "LAPTOP" {
             self.play("LAPTOP", 0, 0);
-        } else if !typing && (matches!(self.action, "LAPTOP" | "LURK") || agent_activity) {
+        } else if !typing
+            && (self.action == "LAPTOP" || self.activity() == "LURK" || agent_activity)
+        {
             self.play("IDLE", 0, 0);
         } else if self.fetch.is_some() {
             return false;
@@ -1035,7 +1057,7 @@ impl Pet {
     }
 
     pub fn key(&mut self) {
-        // A held key is told apart by timing alone, because key data is never read.
+        // A held key is told apart by timing alone, without using key values for typing.
         // Driver timers jitter by one 15.6 ms tick.
         let gap = self
             .behavior
@@ -1382,7 +1404,7 @@ impl Pet {
         pet.settings.idle_details = false;
 
         require(
-            pet.durations.len() == 949 && pet.clips.len() == 87,
+            pet.durations.len() == 1255 && pet.clips.len() == 104,
             "Animation inventory",
         )?;
         let mut clips: Vec<_> = pet
@@ -2150,6 +2172,7 @@ mod reaction_tests {
         assert!(pet.landing);
         get_up(&mut pet);
         assert!(pet.landing);
+        pet.seed = 1;
         finish(&mut pet);
         assert_eq!(pet.action, "EMBARRASSED");
         assert!(!pet.landing && pet.visible_until > pet.now);
@@ -2315,6 +2338,7 @@ mod reaction_tests {
             assert_eq!(frame, orbit(&pet, i - 1), "step {i}");
         }
         assert_eq!(drawn.last(), Some(&orbit(&pet, 15)));
+        pet.seed = 1;
         finish(&mut pet);
         assert_eq!(pet.action, "EMBARRASSED");
 
@@ -2439,6 +2463,37 @@ mod reaction_tests {
         pet.react("PEEK");
         finish(&mut pet);
         assert_eq!(pet.action, "IDLE");
+    }
+
+    #[test]
+    fn dreams_use_each_nap_pose_and_yield_to_input() {
+        for (hour, pose, dream_prefix, wake) in [
+            (12, "SIT", "SIT_DREAM_", "STAND"),
+            (23, "LURK", "LURK_DREAM_", "IDLE"),
+        ] {
+            let mut pet = standing();
+            pet.seed = 1;
+            run(&mut pet, 60_000, 60_000, hour);
+            assert!(!is_nap_dream(pet.action));
+            for _ in 0..730 {
+                run(&mut pet, 100, 60_000, hour);
+                if is_nap_dream(pet.action) {
+                    break;
+                }
+            }
+            let dream = pet.action;
+            assert!(dream.starts_with(dream_prefix));
+            assert!(pet.sleeping());
+            finish(&mut pet);
+            assert_eq!((pet.action, pet.frame), (pose, pet.clips[pose].1));
+
+            pet.play_within(dream, pose);
+            tick(&mut pet);
+            assert_eq!(pet.action, wake);
+            pet.play_within(dream, pose);
+            pet.start_quiet(crate::quiet::Length::Open);
+            assert_eq!((pet.action, pet.frame), (pose, pet.clips[pose].1));
+        }
     }
 
     fn dozing() -> Pet {
@@ -3177,21 +3232,22 @@ mod reaction_tests {
 
     #[test]
     fn a_hard_landing_on_a_window_is_embarrassing_too() {
-        let land_on_ledge = |pet: &mut Pet| {
+        let land_on_ledge = |pet: &mut Pet, seed| {
             pet.play("SIT_D", 1600, 3);
             pet.remember_hard_landing();
             get_up(pet);
+            pet.seed = seed;
             finish(pet);
         };
         let mut pet = perched_pet();
-        land_on_ledge(&mut pet);
+        land_on_ledge(&mut pet, 1);
         assert_eq!(pet.action, "PERCH_EMBARRASSED");
         finish(&mut pet);
         assert_eq!((pet.action, pet.frame), ("PERCH", pet.clips["PERCH"].0 + 1));
 
         let mut pet = perched_pet();
         pet.settings.idle_details = false;
-        land_on_ledge(&mut pet);
+        land_on_ledge(&mut pet, 1);
         assert_eq!(pet.action, "PERCH");
         let mut pet = perched_pet();
         pet.locked = true;
@@ -3206,6 +3262,29 @@ mod reaction_tests {
         get_up(&mut pet);
         finish(&mut pet);
         assert_eq!(pet.action, "PERCH");
+    }
+
+    #[test]
+    fn ear_fix_can_follow_a_hard_landing_in_either_pose() {
+        let mut pet = standing();
+        land(&mut pet, true);
+        get_up(&mut pet);
+        pet.seed = 0;
+        finish(&mut pet);
+        assert_eq!(pet.action, "EAR_FIX");
+        assert!(!pet.landing);
+        finish(&mut pet);
+        assert_eq!(pet.action, "IDLE");
+
+        let mut pet = perched_pet();
+        pet.play("SIT_D", 1600, 3);
+        pet.remember_hard_landing();
+        get_up(&mut pet);
+        pet.seed = 0;
+        finish(&mut pet);
+        assert_eq!(pet.action, "PERCH_EAR_FIX");
+        finish(&mut pet);
+        assert_eq!((pet.action, pet.frame), ("PERCH", pet.clips["PERCH"].0 + 1));
     }
 
     #[test]
